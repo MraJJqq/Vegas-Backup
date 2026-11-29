@@ -1,4 +1,4 @@
-/* Full-screen transparent hit-test surface for the timeframe wheel. */
-#timeframe-frame{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;max-width:100vw!important;max-height:100dvh!important;margin:0!important;padding:0!important;border:0!important;z-index:2000!important;display:block;background:transparent;overflow:hidden;pointer-events:auto;-webkit-clip-path:inset(calc(95dvh - min(30.6vw,20.16dvh)) calc(97.5vw - min(21.25vw,14dvh)) 5vh 2.5vw);clip-path:inset(calc(95dvh - min(30.6vw,20.16dvh)) calc(97.5vw - min(21.25vw,14dvh)) 5vh 2.5vw);opacity:0;transition:opacity .12s ease-out}
+/* Readiness and visibility only; geometry is owned by the full-screen dynamic system. */
+#timeframe-frame{opacity:0;transition:opacity .12s ease-out}
 #timeframe-frame.is-ready{opacity:1}
 html.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}
