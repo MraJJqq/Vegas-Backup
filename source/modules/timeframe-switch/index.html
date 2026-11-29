@@ -29,7 +29,7 @@ function setTimeframe(value){var index=P.indexOf(value);if(index<0)return;rot=in
 function start(y,id){if(drag)return false;drag=true;pointerId=id;target=null;vel=0;lastY=y;lastT=performance.now();moved=0;wheel.style.cursor="grabbing";return true}
 function move(y){if(!drag)return;var dy=y-lastY,now=performance.now(),dt=Math.max(1,now-lastT),d=-dy*(STEP/(ch*1.15))*.7;rot+=d;moved+=Math.abs(dy);vel=vel*.6+(d/dt*16.67)*.4;lastY=y;lastT=now}
 function end(id){if(!drag||id!==pointerId)return;drag=false;pointerId=null;wheel.style.cursor="grab";if(moved<6&&tapCard>=0){var a=norm(-tapCard*STEP+rot);target=rot-a;vel=0}else{vel=Math.max(-14,Math.min(14,vel));target=null}tapCard=-1}
-cards.forEach(function(card,index){card.addEventListener("pointerdown",function(){tapCard=index})});
+cards.forEach(function(card,index){card.addEventListener("pointerdown",function(){if(!drag)tapCard=index})});
 wheel.addEventListener("pointerdown",function(e){if(!start(e.clientY,e.pointerId))return;e.preventDefault();try{wheel.setPointerCapture(e.pointerId)}catch(_){}});
 wheel.addEventListener("pointermove",function(e){if(e.pointerId===pointerId){e.preventDefault();move(e.clientY)}});
 wheel.addEventListener("pointerup",function(e){end(e.pointerId)});
