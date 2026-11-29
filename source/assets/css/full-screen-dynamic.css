@@ -1,9 +1,10 @@
 /* VEGAS V9 — 全屏幕动态系统：统一尺寸、安全区与横竖屏规则。 */
-:root{--v9-safe-left:env(safe-area-inset-left,0px);--v9-safe-right:env(safe-area-inset-right,0px);--v9-safe-bottom:env(safe-area-inset-bottom,0px);--v9-card-zone:clamp(112px,22dvh,190px)}
+:root{--v9-safe-left:env(safe-area-inset-left,0px);--v9-safe-right:env(safe-area-inset-right,0px);--v9-safe-bottom:env(safe-area-inset-bottom,0px);--v9-card-zone:clamp(112px,22dvh,190px);--v9-timeframe-size:min(8.5vw,5.6dvh);--v9-timeframe-width:calc(var(--v9-timeframe-size)*2.5);--v9-timeframe-height:calc(var(--v9-timeframe-size)*3.6);--v9-timeframe-left:calc(2.5vw + var(--v9-safe-left));--v9-timeframe-bottom:calc(5dvh + var(--v9-safe-bottom))}
 html,body{width:100%;height:100%;margin:0;min-width:0;min-height:0;overflow:hidden}
 body{position:fixed;inset:0;overscroll-behavior:none}
 #app{position:relative;width:100vw;height:100vh;height:100dvh;min-width:0;min-height:0;overflow:hidden}
 #kline-host{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden}
+#timeframe-frame{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;max-width:100vw!important;max-height:100dvh!important;margin:0!important;padding:0!important;border:0!important;box-sizing:border-box;z-index:2000!important;display:block;background:transparent!important;overflow:hidden;pointer-events:auto;-webkit-clip-path:inset(calc(100dvh - var(--v9-timeframe-bottom) - var(--v9-timeframe-height)) calc(100vw - var(--v9-timeframe-left) - var(--v9-timeframe-width)) var(--v9-timeframe-bottom) var(--v9-timeframe-left));clip-path:inset(calc(100dvh - var(--v9-timeframe-bottom) - var(--v9-timeframe-height)) calc(100vw - var(--v9-timeframe-left) - var(--v9-timeframe-width)) var(--v9-timeframe-bottom) var(--v9-timeframe-left))}
 /* Every top-level panel, including Logo, is sized and positioned only here. */
 #logo-frame{position:fixed;top:0;left:0;right:0;width:100vw;max-width:100vw;min-width:0;height:clamp(72px,11vh,120px);margin:0;padding:0;border:0;box-sizing:border-box}
 @supports (height:100dvh){#logo-frame{height:clamp(72px,11dvh,120px)}}
@@ -17,7 +18,7 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 #vp{position:absolute!important;left:0!important;right:0!important;top:0!important;bottom:var(--v9-safe-bottom)!important}
 @media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28dvh,118px)}}
 @supports (height:100dvh){}
-@supports not(height:100dvh){:root{--v9-card-zone:clamp(112px,22vh,190px)}#app{height:100vh}#logo-frame{height:clamp(72px,11vh,120px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}@media(orientation:landscape){:root{--v9-card-zone:clamp(96px,30vh,142px)}#logo-frame{height:clamp(48px,16vh,76px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}}@media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28vh,118px)}#logo-frame{height:clamp(44px,16vh,68px)}}}
+@supports not(height:100dvh){:root{--v9-timeframe-size:min(8.5vw,5.6vh);--v9-timeframe-bottom:calc(5vh + var(--v9-safe-bottom));--v9-card-zone:clamp(112px,22vh,190px)}#app{height:100vh}#logo-frame{height:clamp(72px,11vh,120px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}@media(orientation:landscape){:root{--v9-card-zone:clamp(96px,30vh,142px)}#logo-frame{height:clamp(48px,16vh,76px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}}@media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28vh,118px)}#logo-frame{height:clamp(44px,16vh,68px)}}}
 
 /* Drawing overlay and toolbar follow the shared full-screen geometry and timeframe layer. */
 #v9-drawing-layer{position:absolute;inset:0;z-index:6;display:block;background:transparent;pointer-events:none;touch-action:auto;-webkit-user-select:none;user-select:none}
