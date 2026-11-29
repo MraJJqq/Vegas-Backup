@@ -181,6 +181,7 @@ lifecycle.listen(window,"message",event=>{
  if(event.data?.type==="VEGAS_CARD_INTERACTION"&&typeof event.data.active==="boolean"){setInteractionLock("rolling-cards",event.data.active);return;}
  if(event.data?.type==="VEGAS_CARD_SELECT"&&typeof event.data.symbol==="string"){const i=sessionQueue.findIndex(x=>x.symbol===event.data.symbol);if(i>=0)transitionToIndex(i);}
 });
+timeframeFrame?.contentWindow?.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);
 function initializeCards(){
  if(typeof window.setCardOrder!=="function")return false;
  const ready=window.setCardOrder(sessionQueue.map(x=>x.symbol));
