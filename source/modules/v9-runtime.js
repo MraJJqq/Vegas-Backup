@@ -13,7 +13,8 @@ const isRuntimeHidden=()=>pageLifecycle?pageLifecycle.isSuspended():document.hid
 const app=document.getElementById("app"),rollingFrame=document.getElementById("rolling-cards-frame");
 const logoFrame=document.getElementById("logo-frame"),timeframeFrame=document.getElementById("timeframe-frame");
 const klineHost=document.getElementById("kline-host"),RANDOM_START="vegas-v9-last-random-start";
-let timeframe="4H",destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;\ntry{const saved=localStorage.getItem("vegas-v9-selected-timeframe");if(["1H","2H","4H","8H","D"].includes(saved))timeframe=saved}catch(_){}
+let timeframe="4H",destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;
+try{const saved=localStorage.getItem("vegas-v9-selected-timeframe");if(["1H","2H","4H","8H","D"].includes(saved))timeframe=saved}catch(_){}
 let transitionActive=false,activeTarget=null,queuedTarget=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
@@ -167,7 +168,8 @@ function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
-lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){if(transitionActive&&activeTarget)sendLogoState(activeTarget.symbolIndex,timeframe);else sendLogoState();}});\nlifecycle.listen(timeframeFrame,"load",()=>{timeframeFrame?.contentWindow?.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);});
+lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){if(transitionActive&&activeTarget)sendLogoState(activeTarget.symbolIndex,timeframe);else sendLogoState();}});
+lifecycle.listen(timeframeFrame,"load",()=>{timeframeFrame?.contentWindow?.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);});
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
  if(event.source===timeframeFrame?.contentWindow){
