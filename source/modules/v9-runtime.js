@@ -11,13 +11,12 @@ try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
 let pageLifecycle=null;
 const isRuntimeHidden=()=>pageLifecycle?pageLifecycle.isSuspended():document.hidden;
 const app=document.getElementById("app"),rollingFrame=document.getElementById("rolling-cards-frame");
-const logoFrame=document.getElementById("logo-frame"),timeframeFrame=document.getElementById("timeframe-frame");
-const klineHost=document.getElementById("kline-host"),STORAGE="vegas-v9-selected-timeframe",RANDOM_START="vegas-v9-last-random-start";
+const logoFrame=document.getElementById("logo-frame");
+const klineHost=document.getElementById("kline-host"),RANDOM_START="vegas-v9-last-random-start";
 let timeframe="4H",destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;
 let transitionActive=false,activeTarget=null,queuedTarget=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
-try{let saved=localStorage.getItem(STORAGE);if(!["1H","2H","4H","8H","D"].includes(saved)){const legacy=localStorage.getItem("vegas-v6-selected-timeframe");if(["1H","2H","4H","8H","D"].includes(legacy)){saved=legacy;localStorage.setItem(STORAGE,saved)}}if(["1H","2H","4H","8H","D"].includes(saved))timeframe=saved}catch(_){}
 let sessionQueue=[...createSessionQueue()],previous="";
 try{previous=localStorage.getItem(RANDOM_START)||"";if(!previous){const legacy=localStorage.getItem("vegas-v6-last-random-start")||"";if(INSTRUMENTS.some(item=>item.symbol===legacy)){previous=legacy;localStorage.setItem(RANDOM_START,legacy)}}}catch(_){}
 const firstIndex=sessionQueue.findIndex(item=>item.symbol!==previous);
@@ -30,7 +29,6 @@ if(GATE_INSTRUMENTS.some(item=>!item.gateContract))throw new Error("V9 Gate cont
 function sendLogoSymbol(index=logoIndex){const item=sessionQueue[index];if(item&&logoFrame?.contentWindow)logoFrame.contentWindow.postMessage({type:"VEGAS_LOGO_SET_SYMBOL",symbol:item.symbol},location.origin);}
 function sendLogoTimeframe(value=timeframe){if(logoFrame?.contentWindow)logoFrame.contentWindow.postMessage({type:"VEGAS_LOGO_SET_TIMEFRAME",timeframe:value},location.origin);}
 function sendLogoState(index=logoIndex,value=timeframe){sendLogoSymbol(index);sendLogoTimeframe(value);}
-function sendTimeframeState(value=timeframe){timeframeFrame?.contentWindow?.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe:value},location.origin);}
 function setInteractionLock(source,active){
  if(destroyed)return;
  if(active){interactionLocks.add(source);if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}return;}
@@ -170,7 +168,6 @@ pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspe
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
 lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){if(transitionActive&&activeTarget)sendLogoState(activeTarget.symbolIndex,timeframe);else sendLogoState();}});
-lifecycle.listen(timeframeFrame,"load",sendTimeframeState);
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
  if(event.source===timeframeFrame?.contentWindow){
@@ -189,6 +186,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-selectSymbol(sessionQueue[logoIndex].symbol,true);sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
-window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),get state(){return controller.state;}});
+selectSymbol(sessionQueue[logoIndex].symbol,true);startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+window.V9Kline=Object.freeze({select:selectSymbol,refresh:()=>controller.refresh(),get state(){return controller.state;}});
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
