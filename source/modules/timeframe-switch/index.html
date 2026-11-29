@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VEGAS 周期滚动圆环</title>
+<style>
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:-apple-system,"SF Pro Display","Helvetica Neue",Arial,sans-serif;pointer-events:none}
+:root{--ch:min(8.5vw,5.6vh);--cw:calc(var(--ch)*2.5)}
+#wheel{position:fixed;left:2.5vw;bottom:5vh;width:var(--cw);height:calc(var(--ch)*3.6);perspective:calc(var(--ch)*9);touch-action:none;cursor:grab;pointer-events:auto}
+.card{position:absolute;left:0;top:50%;width:var(--cw);height:var(--ch);margin-top:calc(var(--ch)/-2);border-radius:calc(var(--ch)*.3);background:linear-gradient(160deg,#2a2e36 0%,#14161b 60%,#0d0f13 100%);border:1px solid rgba(255,255,255,.08);backface-visibility:hidden;display:flex;align-items:center;justify-content:space-between;padding:0 calc(var(--ch)*.4);box-sizing:border-box;color:#aab0bb;font-weight:600;font-size:calc(var(--ch)*.46);letter-spacing:.04em;will-change:transform,opacity}
+.card i{width:calc(var(--ch)*.09);height:calc(var(--ch)*.09);border-radius:50%;background:#6ee7ff;opacity:0;box-shadow:0 0 10px #6ee7ff}
+</style>
+</head>
+<body>
+<div id="wheel" aria-label="周期切换" role="group"></div>
+<script>
+(function(){
+"use strict";
+var P=["1H","2H","4H","8H","D"],N=P.length,STEP=360/N,wheel=document.getElementById("wheel");
+var cards=P.map(function(t){var d=document.createElement("div");d.className="card";d.innerHTML="<span>"+t+"</span><i></i>";d.setAttribute("aria-label",t);wheel.appendChild(d);return d});
+var rot=0,vel=0,target=null,drag=false,lastY=0,lastT=0,moved=0,tapCard=-1,idle=0,ch=40,R=30,pointerId=null,lastReported="";
+function measure(){ch=cards[0].getBoundingClientRect().height||40;R=ch*.78}
+function norm(a){a=((a%360)+360)%360;return a>180?a-360:a}
+function selectedIndex(){return ((Math.round(rot/STEP)%N)+N)%N}
+function reportSelection(){var value=P[selectedIndex()];if(value===lastReported)return;lastReported=value;parent.postMessage({type:"VEGAS_TIMEFRAME_SELECT",timeframe:value},location.origin)}
+function render(){for(var i=0;i<N;i++){var a=norm(-i*STEP+rot),c=Math.cos(a*Math.PI/180),near=Math.max(0,1-Math.abs(a)/STEP),el=cards[i];el.style.transform="rotateX("+a+"deg) translateZ("+R+"px) scale("+(0.9+0.1*near)+")";el.style.opacity=c>0?Math.pow(c,1.6)*(.45+.55*near):0;el.style.color=near>.6?"#fff":"#8b919c";el.style.borderColor="rgba(110,231,255,"+(.08+.5*near*near)+")";el.style.boxShadow=near>.5?"0 0 "+(ch*.5*near)+"px rgba(110,231,255,"+(.28*near)+")":"none";el.lastChild.style.opacity=near>.6?near:0;el.style.zIndex=Math.round(c*100);el.setAttribute("aria-pressed",near>.6?"true":"false")}}
+function setTimeframe(value){var index=P.indexOf(value);if(index<0)return;rot=index*STEP;vel=0;target=rot;lastReported=value;render()}
+function start(y,id){if(drag)return false;drag=true;pointerId=id;target=null;vel=0;lastY=y;lastT=performance.now();moved=0;wheel.style.cursor="grabbing";return true}
+function move(y){if(!drag)return;var dy=y-lastY,now=performance.now(),dt=Math.max(1,now-lastT),d=-dy*(STEP/(ch*1.15))*.7;rot+=d;moved+=Math.abs(dy);vel=vel*.6+(d/dt*16.67)*.4;lastY=y;lastT=now}
+function end(id){if(!drag||id!==pointerId)return;drag=false;pointerId=null;wheel.style.cursor="grab";if(moved<6&&tapCard>=0){var a=norm(-tapCard*STEP+rot);target=rot-a;vel=0}else{vel=Math.max(-14,Math.min(14,vel));target=null}tapCard=-1}
+cards.forEach(function(card,index){card.addEventListener("pointerdown",function(){tapCard=index})});
+wheel.addEventListener("pointerdown",function(e){if(!start(e.clientY,e.pointerId))return;e.preventDefault();try{wheel.setPointerCapture(e.pointerId)}catch(_){}});
+wheel.addEventListener("pointermove",function(e){if(e.pointerId===pointerId){e.preventDefault();move(e.clientY)}});
+wheel.addEventListener("pointerup",function(e){end(e.pointerId)});
+wheel.addEventListener("pointercancel",function(e){end(e.pointerId)});
+wheel.addEventListener("lostpointercapture",function(e){end(e.pointerId)});
+wheel.addEventListener("wheel",function(e){e.preventDefault();target=null;rot+=e.deltaY*.12;vel=0;clearTimeout(idle);idle=setTimeout(function(){target=Math.round(rot/STEP)*STEP},90)},{passive:false});
+var last=performance.now();
+function tick(now){var dt=Math.min(32,now-last)/16.67;last=now;if(!drag){if(target===null){rot+=vel*dt;vel*=Math.pow(.93,dt);if(Math.abs(vel)<.35)target=Math.round((rot+vel*6)/STEP)*STEP}if(target!==null){var f=(target-rot)*.16*dt;vel=(vel+f)*Math.pow(.78,dt);rot+=vel*dt;if(Math.abs(target-rot)<.02&&Math.abs(vel)<.02){rot=target;vel=0;reportSelection()}}}render();requestAnimationFrame(tick)}
+function onMessage(event){if(event.origin!==location.origin||event.source!==parent)return;var data=event.data;if(!data||typeof data!=="object")return;if(data.type==="VEGAS_TIMEFRAME_SET"&&P.indexOf(data.timeframe)>=0)setTimeframe(data.timeframe)}
+addEventListener("message",onMessage);
+addEventListener("resize",function(){measure();render()},{passive:true});
+measure();render();parent.postMessage({type:"VEGAS_TIMEFRAME_READY"},location.origin);requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
