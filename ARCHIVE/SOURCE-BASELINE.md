@@ -1,10 +1,10 @@
 # Source baseline
 
-- Repository: MraJJqq/V9
-- Commit: c4011a0918eb63dbad333e69bec9b76b0c8f0b93
-- Commit URL: https://github.com/MraJJqq/V9/commit/c4011a0918eb63dbad333e69bec9b76b0c8f0b93
-- Git tree SHA: 94070a899db3b819cdb18cb4033b95373208a8de
-- Tracked files copied: 58
-- Recursive tree truncated: false
+- Upstream repository: `MraJJqq/V9`
+- Upstream commit: `bb78e616ba31afa5301b89e76fd65dc82b4bce8b`
+- Upstream Git tree SHA: `62497efd29bca58654765396eb42e2802f1ae2f1`
+- Upstream tracked files copied: 66
+- Source location in this repository: `source/`
+- Preserved Vegas-Backup-only files: 3
 
-Every source file was fetched from the pinned commit and recreated as a Git blob in this repository. All recreated blob SHAs were compared with original blob SHAs and matched exactly. This establishes byte-for-byte identity for every copied file. Original relative paths are preserved under `source/`. The archive does not use Media/V6 as its source.
+Every upstream V9 file is stored under its original relative path in `source/`. The source files are recreated from the upstream Git blobs and their blob SHAs are recorded in `ARCHIVE/FILE-MANIFEST.txt`. Backup-only files are preserved and separately listed in that manifest. The backup build, tests, static validation and Pages deployment operate solely on this repository.

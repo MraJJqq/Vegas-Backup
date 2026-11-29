@@ -1,17 +1,20 @@
-# Archive verification
+# Independent backup verification
 
-## Copy verification
+## Source baseline
 
-- Pinned V9 commit: c4011a0918eb63dbad333e69bec9b76b0c8f0b93
-- Source Git tree SHA: 94070a899db3b819cdb18cb4033b95373208a8de
-- Source tracked file count: 58
-- Recreated blob SHAs matched original SHA for every copied file.
-- All original relative paths are preserved under `source/`.
+- Upstream V9 commit: `bb78e616ba31afa5301b89e76fd65dc82b4bce8b`
+- Upstream V9 tracked files: 66
+- Preserved Vegas-Backup-only files: 3
+- Complete source and preserved-file manifest: `ARCHIVE/FILE-MANIFEST.txt`
 
-## Upstream recorded checks
+## Required independent checks
 
-The V9 baseline was previously reported as having 43/43 automated tests passing, static validation passing and Pages deployment succeeding. Those are upstream historical results. The backup repository must run its own CI against `source/` before those checks can be considered freshly reproduced here.
+1. `python3 tools/verify_backup_manifest.py` — compare every tracked source/backup-only file with its recorded Git blob SHA.
+2. `npm test` from `source/` — run the complete application test suite in this repository.
+3. `npm run validate` from `source/` — validate local HTML/CSS/JS imports and runtime contracts.
+4. Root-level GitHub Actions CI must pass.
+5. Root-level Pages workflow must publish the `source/` directory successfully.
 
-## Limits
+## Scope and limits
 
-Blob identity proves source-file copying, not live exchange-history completeness, long-duration runtime stability, or iPad/touch-device behavior. Those require live-data and physical-device verification.
+Passing source checks and Pages deployment establishes that this repository can independently restore, test, validate and publish the V9 web application. It does not by itself prove long-duration live exchange availability or physical-device interaction behavior; those still require runtime and device testing.

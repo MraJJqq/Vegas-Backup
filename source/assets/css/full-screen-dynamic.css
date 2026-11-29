@@ -18,3 +18,29 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 @media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28dvh,118px)}}
 @supports (height:100dvh){#timeframe-frame{height:calc(100dvh - var(--v9-safe-bottom, 0px))!important;max-height:calc(100dvh - var(--v9-safe-bottom, 0px))!important}}
 @supports not(height:100dvh){:root{--v9-card-zone:clamp(112px,22vh,190px)}#app{height:100vh}#logo-frame{height:clamp(72px,11vh,120px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}@media(orientation:landscape){:root{--v9-card-zone:clamp(96px,30vh,142px)}#logo-frame{height:clamp(48px,16vh,76px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}}@media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28vh,118px)}#logo-frame{height:clamp(44px,16vh,68px)}}}
+
+/* Drawing overlay and toolbar follow the shared full-screen geometry and timeframe layer. */
+#v9-drawing-layer{position:absolute;inset:0;z-index:6;display:block;background:transparent;pointer-events:none;touch-action:auto;-webkit-user-select:none;user-select:none}
+#v9-drawing-tools{position:fixed!important;top:0!important;left:max(6px,var(--v9-safe-left))!important;width:clamp(64px,8vw,104px)!important;height:31.17dvh!important;z-index:2500!important;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:0;margin:0;padding:0;border:0;background:transparent;pointer-events:auto}
+#v9-drawing-tools button{display:flex;align-items:center;justify-content:flex-start;flex:0 0 20%;width:100%;height:20%;min-width:0;min-height:0;padding:0 clamp(4px,1vw,8px);border:0;background:none;color:#7f8db0;font:700 clamp(18.67px,2.87vh,29.33px)/1.05 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:font-size .35s cubic-bezier(.2,.8,.2,1),color .35s,transform .35s cubic-bezier(.2,.8,.2,1),filter .35s}
+#v9-drawing-tools button[aria-pressed="true"]{font-size:clamp(28px,4.3vh,44px);color:#e8f0ff;filter:drop-shadow(0 0 12px rgba(46,230,166,.7)) drop-shadow(0 10px 14px rgba(0,0,0,.6))}
+#v9-drawing-tools button:focus-visible{outline:2px solid #2ee6a6;outline-offset:2px;border-radius:8px}
+@supports not(height:31.17dvh){#v9-drawing-tools{height:31.17vh!important}}
+
+
+/* Drawing toolbar hit-area reliability: keep controls flat and at least 44px tall. */
+#v9-drawing-tools{perspective:none!important}
+#v9-drawing-tools button{position:relative;z-index:1;box-sizing:border-box;flex:0 0 max(44px,20%);height:max(44px,20%);min-height:44px;touch-action:manipulation;transform:none!important;transform-style:flat;transition:font-size .35s cubic-bezier(.2,.8,.2,1),color .35s,filter .35s}
+#v9-drawing-tools button[aria-pressed="true"]{transform:none!important}
+
+
+/* Bottom Vegas signals: position and safe-area geometry are owned by the full-screen system. */
+#bottom-signal{position:fixed!important;right:max(8px,var(--v9-safe-right))!important;bottom:var(--v9-safe-bottom)!important;z-index:1200!important;max-width:calc(100vw - 16px - var(--v9-safe-left) - var(--v9-safe-right));}
+
+/* Keep drawing controls independently hit-testable after viewport rotation. */
+#v9-drawing-tools{pointer-events:auto!important;isolation:isolate}
+#v9-drawing-tools button{pointer-events:auto!important;touch-action:manipulation!important;-webkit-touch-callout:none;position:relative;z-index:1}
+
+/* Drawing strokes follow the existing K-line symbol transition. */
+#v9-drawing-layer{opacity:1;transition:opacity 1.5s ease-in-out}
+#app.is-symbol-transitioning #v9-drawing-layer{opacity:0}

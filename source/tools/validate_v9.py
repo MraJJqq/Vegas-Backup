@@ -103,6 +103,17 @@ if "universe-v9.js" not in runtime or "page-lifecycle-v9.js" not in runtime:
     fail("runtime is not wired exclusively to the V9 shared infrastructure")
 if "createV9KlineView" not in runtime:
     fail("runtime is not wired to the V9 K-line view")
+if "selectSymbol(sessionQueue[logoIndex].symbol,true)" not in runtime:
+    fail("every V9 page open must force a complete K-line gap patrol")
+controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
+if "buildPatrolPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=>" not in controller:
+    fail("full-universe K-line patrol planning is missing")
+if "instruments:GATE_INSTRUMENTS" not in runtime:
+    fail("K-line patrol must receive the authoritative V9 instrument universe")
+if "gap-patrol-started" not in controller or "gap-patrol-completed" not in controller:
+    fail("K-line patrol lifecycle status reporting is missing")
+if "&&!forceLatestSweep)continue" not in controller:
+    fail("a fresh page-open patrol must retry pending series regardless of their previous backoff time")
 
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
 timeframe_host_path = ROOT / "modules/timeframe-switch/host.css"
@@ -139,10 +150,10 @@ if "modules/logo/host.css" in index_source:
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,"latest-data-updated")')
-latest_ema = controller.find("await updateEmaCache(key,merged)")
 gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
-if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < latest_ema < gap_repair):
-    fail("latest candles and EMA must be persisted before independent historical gap repair")
+latest_ema = controller.find("await updateEmaCache(key,repaired)")
+if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
+    fail("EMA cache must be updated only after the latest sequence passes gap repair and coverage verification")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
@@ -176,13 +187,18 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261123-1"
 KLINE_SYNC_VERSION = "v9-local-kline-20261123-1"
+APP_UPDATE_VERSION = "v9-20261125-1"
 static_versions = set()
 for page in html_files:
     source = page.read_text(encoding="utf-8")
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
-if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION}:
+if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION}:
     fail(f"static CSS/JS cache versions are not unified: {sorted(static_versions)}")
+if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
+    fail("home-screen update coordinator entry version is missing")
+if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_file():
+    fail("home-screen update worker or release marker is missing")
 if f'modules/v9-runtime.js?v={KLINE_SYNC_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("V9 runtime entry cache version is not refreshed for synchronized K-line rendering")
 runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
@@ -255,23 +271,6 @@ for forbidden in ("cloudDataBase", "syncCloudSnapshot", "cloudLoaded", "cloudDat
         fail(f"legacy cloud K-line dependency remains: {forbidden}")
 if (ROOT / "tools/refresh_market_data.py").exists() or (ROOT / "tests/test_refresh_market_data.py").exists() or (ROOT.parent / ".github/workflows/v6-kline-cloud-update.yml").exists():
     fail("legacy cloud K-line publisher, tests, or scheduled workflow remain")
-
-# Bark signal ticker is a separate overlay; it does not alter the seven V9 systems.
-signal_module = ROOT / "modules/signal-ticker/signal-ticker.js"
-signal_style = ROOT / "modules/signal-ticker/signal-ticker.css"
-if not signal_module.is_file() or not signal_style.is_file():
-    fail("Bark signal ticker module or stylesheet is missing")
-if 'id="signal-ticker"' not in index_source:
-    fail("Bark signal ticker host is missing from the V9 page")
-if "signal-ticker.js?v=" + STATIC_ASSET_VERSION not in index_source:
-    fail("Bark signal ticker module cache version is missing or stale")
-if "signal-ticker.css?v=" + STATIC_ASSET_VERSION not in index_source:
-    fail("Bark signal ticker stylesheet cache version is missing or stale")
-signal_source = signal_module.read_text(encoding="utf-8")
-if "raw.githubusercontent.com/MraJJqq/Vegasbark/main/public/signals.json" not in signal_source:
-    fail("Bark public signal feed URL is not configured")
-if "15000" not in signal_source or "𝐍𝐨 𝐒𝐢𝐠𝐧𝐚𝐥" not in signal_source or '" ▰\\u00A0"' not in signal_source:
-    fail("Bark signal refresh cadence or notification text format is incorrect")
 
 # Report every check only after all validation rules have run.
 if errors:

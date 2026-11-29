@@ -1,10 +1,25 @@
-# Restore guide
+# Independent restore and deployment
 
-1. Clone this repository.
-2. Treat `source/` as the exact V9 project root; preserve all paths and filenames.
-3. Install dependencies declared in `source/package.json`.
-4. Run the test command defined in that package file from `source/`.
-5. Run `source/tools/validate_v9.py` with Python 3.
-6. For deployment restore, publish the contents of `source/` using the deployment workflow preserved under `source/.github/workflows/`.
+## Restore
 
-Verify the pinned source commit and Git blob SHAs against `SOURCE-BASELINE.md` and `FILE-MANIFEST.txt` before accepting a restored copy. Do not reconstruct the system from another repository's adapted copy.
+1. Clone this repository. No checkout of `MraJJqq/V9` is required.
+2. Treat `source/` as the complete application root.
+3. From `source/`, run:
+
+```bash
+npm install --no-save fake-indexeddb@6
+npm test
+npm run validate
+```
+
+4. At the repository root, run `python3 tools/verify_backup_manifest.py` to verify all source and preserved backup-only files against the Git blob manifest.
+
+## Deploy
+
+The active deployment workflow is `.github/workflows/pages.yml` at the repository root. It uploads `source/` as the Pages artifact, so the deployed site root is the V9 application root (not the repository's archive/documentation root).
+
+Enable GitHub Pages with **GitHub Actions** as the build source. Then use Actions → Deploy Vegas Backup to publish this repository independently.
+
+## Independence
+
+The application, assets, tests, package metadata, service worker, version metadata and validator are all local to this repository. The deployed application does not fetch source files from the upstream V9 repository. Live market data still comes from the configured Gate exchange API, as it does in V9.
