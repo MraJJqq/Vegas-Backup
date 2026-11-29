@@ -11,4 +11,7 @@ html,body{color:#e8f5ff;-webkit-text-size-adjust:100%;text-size-adjust:100%;font
 #rolling-cards-frame.is-ready{opacity:1}
 html.vegas-page-hidden #logo-frame,html.vegas-page-hidden #rolling-cards-frame{visibility:hidden;opacity:0}
 
-\n#timeframe-frame{z-index:2000;display:block;background:transparent;overflow:hidden;pointer-events:auto;opacity:0;transition:opacity .12s ease-out}\n#timeframe-frame.is-ready{opacity:1}\nhtml.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}\n
+
+#timeframe-frame{z-index:2000;display:block;background:transparent;overflow:hidden;pointer-events:auto;opacity:0;transition:opacity .12s ease-out}
+#timeframe-frame.is-ready{opacity:1}
+html.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}
