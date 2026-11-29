@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>VEGAS 周期滚动圆环</title>
 <style>
-html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:-apple-system,"SF Pro Display","Helvetica Neue",Arial,sans-serif;pointer-events:none}
-:root{--ch:min(8.5vw,5.6vh);--cw:calc(var(--ch)*2.5)}
-#wheel{position:fixed;left:2.5vw;bottom:5vh;width:var(--cw);height:calc(var(--ch)*3.6);perspective:calc(var(--ch)*9);touch-action:none;cursor:grab;pointer-events:auto}
+html,body{margin:0;width:100%;height:100%;background:transparent!important;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:-apple-system,"SF Pro Display","Helvetica Neue",Arial,sans-serif;pointer-events:none}
+:root{--ch:min(8.5vw,5.6dvh);--cw:calc(var(--ch)*2.5)}
+#wheel{position:fixed;left:calc(2.5vw + env(safe-area-inset-left,0px));bottom:calc(5dvh + env(safe-area-inset-bottom,0px));width:var(--cw);height:calc(var(--ch)*3.6);perspective:calc(var(--ch)*9);touch-action:none;cursor:grab;pointer-events:auto;background:transparent}
 .card{position:absolute;left:0;top:50%;width:var(--cw);height:var(--ch);margin-top:calc(var(--ch)/-2);border-radius:calc(var(--ch)*.3);background:linear-gradient(160deg,#2a2e36 0%,#14161b 60%,#0d0f13 100%);border:1px solid rgba(255,255,255,.08);backface-visibility:hidden;display:flex;align-items:center;justify-content:space-between;padding:0 calc(var(--ch)*.4);box-sizing:border-box;color:#aab0bb;font-weight:600;font-size:calc(var(--ch)*.46);letter-spacing:.04em;will-change:transform,opacity}
 .card i{width:calc(var(--ch)*.09);height:calc(var(--ch)*.09);border-radius:50%;background:#6ee7ff;opacity:0;box-shadow:0 0 10px #6ee7ff}
+@supports not (height:100dvh){:root{--ch:min(8.5vw,5.6vh)}#wheel{bottom:calc(5vh + env(safe-area-inset-bottom,0px))}}
 </style>
 </head>
 <body>
