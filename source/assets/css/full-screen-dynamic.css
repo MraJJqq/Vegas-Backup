@@ -11,12 +11,12 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 @supports (height:100dvh){@media(orientation:landscape){#logo-frame{height:clamp(48px,16dvh,76px)}}}
 @media(orientation:landscape) and (max-height:420px){#logo-frame{height:clamp(44px,16vh,68px)}}
 @supports (height:100dvh){@media(orientation:landscape) and (max-height:420px){#logo-frame{height:clamp(44px,16dvh,68px)}}}
-#timeframe-frame{position:fixed!important;top:auto!important;left:max(6px,var(--v9-safe-left))!important;bottom:var(--v9-safe-bottom)!important;width:clamp(64px,8vw,104px)!important;max-width:calc(100vw - max(6px,var(--v9-safe-left)) - 8px)!important;height:calc(100vh - var(--v9-safe-bottom, 0px))!important;max-height:calc(100vh - var(--v9-safe-bottom, 0px))!important}
+
 #rolling-cards-frame{position:fixed!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important;max-height:45dvh!important;margin:0!important;padding:0!important;border:0!important;box-sizing:border-box;overflow:hidden!important}
 #ring{position:fixed!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important;max-height:45dvh!important}
 #vp{position:absolute!important;left:0!important;right:0!important;top:0!important;bottom:var(--v9-safe-bottom)!important}
 @media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28dvh,118px)}}
-@supports (height:100dvh){#timeframe-frame{height:calc(100dvh - var(--v9-safe-bottom, 0px))!important;max-height:calc(100dvh - var(--v9-safe-bottom, 0px))!important}}
+@supports (height:100dvh){}
 @supports not(height:100dvh){:root{--v9-card-zone:clamp(112px,22vh,190px)}#app{height:100vh}#logo-frame{height:clamp(72px,11vh,120px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}@media(orientation:landscape){:root{--v9-card-zone:clamp(96px,30vh,142px)}#logo-frame{height:clamp(48px,16vh,76px)}#rolling-cards-frame,#ring{height:calc(var(--v9-card-zone) + var(--v9-safe-bottom))!important}}@media(orientation:landscape) and (max-height:420px){:root{--v9-card-zone:clamp(88px,28vh,118px)}#logo-frame{height:clamp(44px,16vh,68px)}}}
 
 /* Drawing overlay and toolbar follow the shared full-screen geometry and timeframe layer. */
