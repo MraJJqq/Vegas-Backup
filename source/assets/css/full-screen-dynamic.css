@@ -45,3 +45,5 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 /* Drawing strokes follow the existing K-line symbol transition. */
 #v9-drawing-layer{opacity:1;transition:opacity 1.5s ease-in-out}
 #app.is-symbol-transitioning #v9-drawing-layer{opacity:0}
+
+@supports not (height:100dvh){#timeframe-frame{height:100vh!important;-webkit-clip-path:inset(calc(100vh - var(--v9-timeframe-bottom) - var(--v9-timeframe-height)) calc(100vw - var(--v9-timeframe-left) - var(--v9-timeframe-width)) var(--v9-timeframe-bottom) var(--v9-timeframe-left));clip-path:inset(calc(100vh - var(--v9-timeframe-bottom) - var(--v9-timeframe-height)) calc(100vw - var(--v9-timeframe-left) - var(--v9-timeframe-width)) var(--v9-timeframe-bottom) var(--v9-timeframe-left))}}
