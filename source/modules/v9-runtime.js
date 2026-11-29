@@ -80,20 +80,15 @@ function beginTransition(target){
  if(next.symbolIndex===logoIndex&&next.timeframe===timeframe){scheduleSymbolRotation();return;}
  transitionActive=true;activeTarget=next;
  if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
- const symbolChanged=next.symbolIndex!==logoIndex,timeframeChanged=next.timeframe!==timeframe;
+ const symbolChanged=next.symbolIndex!==logoIndex;
  app.classList.add("is-symbol-transitioning");
  if(symbolChanged)sendLogoSymbol(next.symbolIndex);
  transitionTimer=setTimeout(()=>{
   transitionTimer=null;
   if(destroyed||isRuntimeHidden()){transitionActive=false;activeTarget=null;return;}
   logoIndex=next.symbolIndex;
-  if(timeframeChanged){
-   timeframe=next.timeframe;
-   try{localStorage.setItem(STORAGE,timeframe)}catch(_){}
-   if(!queuedTarget||queuedTarget.timeframe===timeframe)sendTimeframeState(timeframe);
-   sendLogoTimeframe(timeframe);
-  }
-  if(symbolChanged||timeframeChanged){
+  sendLogoTimeframe(timeframe);
+  if(symbolChanged){
    const item=sessionQueue[logoIndex];
    if(item){
     if(symbolChanged)drawingTools.setSymbol(item.symbol);
@@ -104,7 +99,7 @@ function beginTransition(target){
   transitionTimer=setTimeout(()=>{
    transitionTimer=null;transitionActive=false;activeTarget=null;
    const queued=queuedTarget;queuedTarget=null;
-   if(queued&&(queued.symbolIndex!==logoIndex||queued.timeframe!==timeframe))beginTransition(queued);
+   if(queued&&queued.symbolIndex!==logoIndex)beginTransition(queued);
    else if(!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();
   },1500);
  },1500);
@@ -113,16 +108,10 @@ function requestTransition(patch){
  if(destroyed||isRuntimeHidden()||!sessionQueue.length)return;
  const base=desiredTarget(),next={...base,...patch};
  if(transitionActive){queuedTarget=next;return;}
- if(next.symbolIndex===logoIndex&&next.timeframe===timeframe)return;
+ if(next.symbolIndex===logoIndex)return;
  beginTransition(next);
 }
-function switchTimeframe(next){
- if(!["1H","2H","4H","8H","D"].includes(next))return;
- if(next===desiredTarget().timeframe)return;
- // Persist the user's selection immediately; the transition animation must not own state durability.
- try{localStorage.setItem(STORAGE,next)}catch(_){}
- requestTransition({timeframe:next});
-}
+
 function scheduleSymbolRotation(){
  if(destroyed||isRuntimeHidden()||interactionLocks.size||userRotationPaused||transitionActive)return;
  if(rotationTimer!==null)clearTimeout(rotationTimer);
@@ -170,11 +159,6 @@ lifecycle.listen(window,"beforeunload",teardown,{once:true});
 lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){if(transitionActive&&activeTarget)sendLogoState(activeTarget.symbolIndex,timeframe);else sendLogoState();}});
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
- if(event.source===timeframeFrame?.contentWindow){
-  if(event.data?.type==="VEGAS_TIMEFRAME_READY"){sendTimeframeState(desiredTarget().timeframe);return;}
-  if(event.data?.type==="VEGAS_TIMEFRAME_SELECT"){switchTimeframe(event.data.timeframe);return;}
-  return;
- }
  if(event.source!==window)return;
  if(event.data?.type==="VEGAS_CARD_INTERACTION"&&typeof event.data.active==="boolean"){setInteractionLock("rolling-cards",event.data.active);return;}
  if(event.data?.type==="VEGAS_CARD_SELECT"&&typeof event.data.symbol==="string"){const i=sessionQueue.findIndex(x=>x.symbol===event.data.symbol);if(i>=0)transitionToIndex(i);}
@@ -188,4 +172,4 @@ function initializeCards(){
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 selectSymbol(sessionQueue[logoIndex].symbol,true);startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,refresh:()=>controller.refresh(),get state(){return controller.state;}});
-console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
+console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + local cards");
