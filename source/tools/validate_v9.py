@@ -116,10 +116,8 @@ if "&&!forceLatestSweep)continue" not in controller:
     fail("a fresh page-open patrol must retry pending series regardless of their previous backoff time")
 
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
-timeframe_host_path = ROOT / "modules/timeframe-switch/host.css"
-timeframe_host_source = timeframe_host_path.read_text(encoding="utf-8")
-if re.search(r"#app\s+#timeframe-frame\s*\{[^}]*\bheight\s*:", timeframe_host_source):
-    fail("timeframe host stylesheet must not own outer iframe height")
+if (ROOT / "modules/timeframe-switch/host.css").exists():
+    fail("obsolete timeframe host stylesheet remains; global full-screen CSS owns its geometry")
 # Guard the global layout contract: Logo outer geometry must live only in the
 # global full-screen system, never in a Logo-specific host stylesheet.
 full_screen_path = ROOT / "assets/css/full-screen-dynamic.css"
@@ -133,8 +131,10 @@ if "host.appendChild(canvas)" not in kline_view_source or "host.appendChild(over
     fail("K-line and EMA canvases must share the full-screen K-line host")
 if "observer.observe(host)" not in kline_view_source or "overlay.setView(viewport())" not in kline_view_source:
     fail("K-line and EMA overlays must share host sizing and viewport coordinates")
-if not re.search(r"#timeframe-frame\s*\{[^}]*\bheight\s*:", full_screen_source):
-    fail("global full-screen stylesheet must own timeframe iframe height")
+if not re.search(r"#timeframe-frame\s*\{[^}]*height\s*:\s*calc\(var\(--v9-timeframe-ch\)\*6\.4\)", full_screen_source):
+    fail("global full-screen stylesheet must restore the five-period wheel geometry")
+if not re.search(r"#timeframe-frame\s*\{[^}]*z-index\s*:\s*2000", full_screen_source):
+    fail("timeframe wheel must retain z-index 2000")
 if not re.search(r"#logo-frame\s*\{[^}]*position\s*:\s*fixed", full_screen_source):
     fail("Logo outer geometry is missing from the global full-screen system")
 if (ROOT / "modules/logo/host.css").exists():
@@ -185,9 +185,9 @@ if "discardedLegacyArray" not in controller:
 
 
 # All static CSS/JS entry resources use one cache-busting release token.
-STATIC_ASSET_VERSION = "v9-static-20261123-1"
+STATIC_ASSET_VERSION = "v9-static-20261130-18"
 KLINE_SYNC_VERSION = "v9-local-kline-20261123-1"
-APP_UPDATE_VERSION = "v9-20261125-1"
+APP_UPDATE_VERSION = "v9-20261130-18"
 static_versions = set()
 for page in html_files:
     source = page.read_text(encoding="utf-8")
@@ -199,8 +199,8 @@ if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_tex
     fail("home-screen update coordinator entry version is missing")
 if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_file():
     fail("home-screen update worker or release marker is missing")
-if f'modules/v9-runtime.js?v={KLINE_SYNC_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
-    fail("V9 runtime entry cache version is not refreshed for synchronized K-line rendering")
+if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
+    fail("V9 runtime entry cache version is not refreshed for the current release")
 runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
 if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
@@ -238,10 +238,21 @@ runtime = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
 logo = (ROOT / "modules/logo/logo.js").read_text(encoding="utf-8")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 for label, source in (("timeframe selector", timeframe), ("runtime", runtime), ("logo countdown", logo), ("K-line controller", controller)):
-    if '"2H"' not in source and '>2H<' not in source:
+    if '"2H"' not in source and "'2H'" not in source and '>2H<' not in source:
         fail(f"{label} does not include the 2H timeframe")
-if not re.search(r"height:\s*20%", timeframe) or not re.search(r"flex:\s*0\s+0\s+20%", timeframe):
-    fail("five timeframe buttons do not use equal 20% height")
+if not re.search(r"var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]", timeframe):
+    fail("timeframe wheel must retain the supplied five-period order")
+if "VEGAS_TIMEFRAME_CHANGE" not in timeframe or "VEGAS_TIMEFRAME_INTERACTION" not in timeframe or "VEGAS_TIMEFRAME_SET" not in timeframe:
+    fail("timeframe wheel interaction and synchronization bridge is incomplete")
+if "VEGAS_TIMEFRAME_CHANGE" not in runtime or "VEGAS_TIMEFRAME_INTERACTION" not in runtime:
+    fail("runtime timeframe change and interaction-lock bridge is incomplete")
+drawing = (ROOT / "modules/drawing-tools/v9-drawing-tools.js").read_text(encoding="utf-8")
+if 'class="pd-btn" id="pd-pen"' not in drawing or 'class="pd-btn off" id="pd-trash"' not in drawing:
+    fail("last-release drawing toolbar controls are missing")
+if "function cancelInteractionPointers()" not in drawing or 'orientationchange",cancelInteractionPointers' not in drawing:
+    fail("drawing pointer lifecycle is not cancelled on viewport rotation")
+if "z-index:2500!important" not in full_screen_source or ".pd-btn{--b:clamp(44px," not in full_screen_source:
+    fail("drawing toolbar layer or original button geometry is missing")
 if 'function aggregate2H' not in controller or 'INTERVALS=Object.freeze({"1H":"1h","2H":"1h"' not in controller:
     fail("2H aggregation from Gate 1H candles is missing")
 

@@ -55,17 +55,18 @@ test("logo consumes catalog-owned identity", async () => {
   assert.match(logo, /ROOT\+entry\[1\]/);
 });
 
-test("five timeframe controls and the full-screen stylesheet own the outer iframe geometry", async () => {
+test("restored five-period wheel keeps its original geometry, transparent surface and runtime bridge", async () => {
   const html = await source("modules/timeframe-switch/index.html");
-  const host = await source("modules/timeframe-switch/host.css");
   const full = await source("assets/css/full-screen-dynamic.css");
-  const buttons = [...html.matchAll(/<button aria-pressed="(?:true|false)">([^<]+)<\/button>/g)].map(match => match[1]);
-  assert.deepEqual(buttons, ["1H", "2H", "4H", "8H", "D"]);
-  assert.match(html, /height:\s*20%/);
-  assert.match(html, /flex:\s*0\s+0\s+20%/);
-  assert.doesNotMatch(host, /#app\s+#timeframe-frame\s*\{[^}]*\bheight\s*:/);
-  assert.match(full, /#timeframe-frame\{[^}]*height:calc\(100vh/);
-  assert.match(full, /#timeframe-frame\{height:calc\(100dvh/);
+  assert.match(html, /var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]/);
+  assert.match(html, /background:transparent!important/);
+  assert.match(html, /touch-action:none/);
+  assert.match(html, /VEGAS_TIMEFRAME_CHANGE/);
+  assert.match(html, /VEGAS_TIMEFRAME_INTERACTION/);
+  assert.match(html, /VEGAS_TIMEFRAME_SET/);
+  assert.match(full, /--v9-timeframe-ch:clamp\(34px,7vmin,72px\)/);
+  assert.match(full, /#timeframe-frame\{[^}]*bottom:5dvh!important[^}]*z-index:2000!important/);
+  assert.doesNotMatch(full, /#timeframe-frame\{[^}]*height:calc\(100vh/);
 });
 
 test("K-line host fills the viewport and both canvases share its geometry and viewport", async () => {
@@ -128,13 +129,20 @@ test("operating-flow documentation matches the current catalog and card interfac
   assert.doesNotMatch(docs, /updateQuote\s*\/\s*updateQuotes/);
 });
 
-test("drawing hit areas resync after stable orientation and page resume", async () => {
+test("restored drawing tools preserve last-release controls and rotation pointer cancellation", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const full = await source("assets/css/full-screen-dynamic.css");
+  const drawing = await source("modules/drawing-tools/v9-drawing-tools.js");
   assert.match(runtime, /drawingLayoutRefreshSecond=lifecycle\.animationFrame/);
   assert.match(runtime, /screen\?\.orientation/);
   assert.match(runtime, /function resumeRuntime\(\)[\s\S]*?refreshDrawingLayout\(\)/);
-  assert.match(full, /#v9-drawing-tools button[^}]*min-height:44px/);
+  assert.match(drawing, /class="pd-btn" id="pd-pen"/);
+  assert.match(drawing, /class="pd-btn off" id="pd-trash"/);
+  assert.match(drawing, /const WIDTH=9,HOLD_MS=450,COLOR=\[252,245,85\]/);
+  assert.match(drawing, /function cancelInteractionPointers\(\)/);
+  assert.match(drawing, /window\.addEventListener\("orientationchange",cancelInteractionPointers\)/);
+  assert.match(full, /#v9-drawing-tools\{[^}]*z-index:2500!important/);
+  assert.match(full, /\.pd-btn\{--b:clamp\(44px,/);
 });
 
 test("responsive layout contracts retain dynamic viewport and safe-area handling", async () => {
@@ -178,15 +186,16 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /vegas-v6-last-random-start/);
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
   assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
-  assert.match(runtime, /VEGAS_TIMEFRAME_READY/);
-  assert.match(timeframe, /VEGAS_TIMEFRAME_READY/);
+  assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
+  assert.match(runtime, /VEGAS_TIMEFRAME_INTERACTION/);
+  assert.match(timeframe, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /VEGAS_CARD_INTERACTION/);
   assert.match(runtime, /VEGAS_CARD_SELECT/);
   assert.match(runtime, /VEGAS_LOGO_SET_SYMBOL/);
   assert.match(runtime, /VEGAS_TIMEFRAME_SET/);
   assert.match(cards, /VEGAS_CARD_INTERACTION/);
   assert.match(cards, /VEGAS_CARD_SELECT/);
-  assert.match(timeframe, /VEGAS_TIMEFRAME_SELECT/);
+  assert.match(timeframe, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(logo, /VEGAS_LOGO_SET_SYMBOL/);
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });

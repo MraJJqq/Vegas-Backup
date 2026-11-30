@@ -4,7 +4,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  const canvas=document.createElement("canvas");canvas.id="v9-drawing-layer";canvas.setAttribute("aria-label","交易图表绘图层");
  const ctx=canvas.getContext("2d",{alpha:true});
  const bar=document.createElement("div");bar.id="v9-drawing-tools";
- bar.innerHTML='<button type="button" data-action="pen" aria-pressed="false" aria-label="画笔">✏️</button><button type="button" data-action="clear" aria-label="清空">🗑︎</button>';
+ bar.innerHTML='<button type="button" class="pd-btn" id="pd-pen" data-action="pen" aria-pressed="false" aria-label="画笔">✏️</button><button type="button" class="pd-btn off" id="pd-trash" data-action="clear" aria-label="清空">🗑️</button>';
  app.append(canvas,bar);
 
  let symbol="",enabled=false,dpr=Math.min(window.devicePixelRatio||1,2),strokes=[],active=null,activeId=null,destroyed=false,holdTimer=null;
@@ -100,7 +100,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  }
  function save(){if(!symbol)return;try{localStorage.setItem(key(),JSON.stringify(strokes));}catch(e){console.warn("[VEGAS V9 drawing] save failed",e);}}
  function clearHold(){if(holdTimer!==null){clearTimeout(holdTimer);holdTimer=null;}}
- function finishActive(){clearHold();if(active?.points?.length){strokes.push(active);save();}active=null;activeId=null;}
+ function finishActive(){clearHold();if(active?.points?.length){strokes.push(active);save();setInk(strokes.length>0);}active=null;activeId=null;}
  function resize(){
   const rect=app.getBoundingClientRect(),nextDpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,rect.width),h=Math.max(1,rect.height);
   if(viewW!==w||viewH!==h){const sx=w/viewW,sy=h/viewH;const scalePoint=p=>({x:p.x*sx,y:p.y*sy});
@@ -116,11 +116,15 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   clearHold();active=null;symbol=validSymbol(next)?next:"";
   try{const data=symbol?JSON.parse(localStorage.getItem(key())||"[]"):[];strokes=Array.isArray(data)?data.filter(s=>Array.isArray(s.points)&&s.points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))):[];}
   catch(_){strokes=[];}
-  redraw();
+  setInk(strokes.length>0);redraw();
  }
+ function fire(name,detail){document.dispatchEvent(new CustomEvent(name,{detail}));}
+ function setInk(value){bar.querySelector("#pd-trash").classList.toggle("off",!value);}
  function setEnabled(value){
-  enabled=Boolean(value);bar.querySelector('[data-action="pen"]').setAttribute("aria-pressed",String(enabled));
-  canvas.style.pointerEvents=enabled?"auto":"none";canvas.style.touchAction=enabled?"none":"auto";onModeChange(enabled);
+  enabled=Boolean(value);const pen=bar.querySelector("#pd-pen");
+  pen.classList.toggle("on",enabled);pen.setAttribute("aria-pressed",String(enabled));
+  canvas.style.pointerEvents=enabled?"auto":"none";canvas.style.touchAction=enabled?"none":"auto";
+  onModeChange(enabled);fire("pd:pen",enabled);
  }
  const point=e=>{const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
  function armRecognition(){clearHold();holdTimer=setTimeout(()=>{holdTimer=null;recognize();},HOLD_MS);}
@@ -206,10 +210,24 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   try{if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);}catch(_){}
   finishActive();
  }
+ function cancelDrawingPointer(){
+  const id=activeId;
+  if(id===null)return;
+  // Clear the id before releasing capture so the resulting lostpointercapture
+  // event cannot finish the same stroke a second time.
+  activeId=null;
+  try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch(_){}
+  finishActive();
+ }
  function runToolbarAction(b){
   if(!b||!bar.contains(b))return;
   if(b.dataset.action==="pen")setEnabled(!enabled);
-  if(b.dataset.action==="clear"){clearHold();active=null;activeId=null;strokes=[];save();redraw();}
+  if(b.dataset.action==="clear"){
+   const trash=bar.querySelector("#pd-trash");
+   if(trash.classList.contains("off"))return;
+   trash.classList.remove("shake");void trash.offsetWidth;trash.classList.add("shake");
+   fire("pd:clear");clearHold();active=null;activeId=null;strokes=[];save();setInk(false);redraw();
+  }
  }
  // Track the complete toolbar pointer lifecycle; invalidate taps across viewport rotation.
  let toolbarPointer=null;
@@ -217,6 +235,10 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   if(!toolbarPointer)return;
   const id=toolbarPointer.pointerId;toolbarPointer=null;
   try{if(bar.hasPointerCapture(id))bar.releasePointerCapture(id);}catch(_){}
+ }
+ function cancelInteractionPointers(){
+  cancelToolbarPointer();
+  cancelDrawingPointer();
  }
  bar.addEventListener("pointerdown",e=>{
   if(e.button!==0||!e.isPrimary)return;
@@ -241,26 +263,27 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   if(e.detail!==0)return;
   runToolbarAction(e.target.closest("button"));
  });
- window.addEventListener("orientationchange",cancelToolbarPointer);
- window.addEventListener("resize",cancelToolbarPointer);
+ window.addEventListener("orientationchange",cancelInteractionPointers);
+ window.addEventListener("resize",cancelInteractionPointers);
  canvas.addEventListener("pointerdown",down);canvas.addEventListener("pointermove",move);
- canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);
+ canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);canvas.addEventListener("lostpointercapture",up);
  canvas.addEventListener("contextmenu",e=>e.preventDefault());
  const preventGesture=e=>e.preventDefault();document.addEventListener("gesturestart",preventGesture);document.addEventListener("gesturechange",preventGesture);
+ setInk(false);
  const observer=new ResizeObserver(resize);observer.observe(app);resize();
  function refreshLayout(){
   if(destroyed)return;
-  cancelToolbarPointer();
+  cancelInteractionPointers();
   resize();
   // Force a fresh layout read for the toolbar and both hit targets after iOS rotation.
   bar.getBoundingClientRect();
   for(const button of bar.querySelectorAll("button"))button.getBoundingClientRect();
  }
  function destroy(){
-  if(destroyed)return;destroyed=true;cancelToolbarPointer();clearHold();if(active?.points?.length){strokes.push(active);save();}
+  if(destroyed)return;cancelInteractionPointers();destroyed=true;clearHold();if(active?.points?.length){strokes.push(active);save();}
   active=null;activeId=null;observer.disconnect();document.removeEventListener("gesturestart",preventGesture);document.removeEventListener("gesturechange",preventGesture);
-  window.removeEventListener("orientationchange",cancelToolbarPointer);window.removeEventListener("resize",cancelToolbarPointer);
-  canvas.removeEventListener("pointerdown",down);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointercancel",up);
+  window.removeEventListener("orientationchange",cancelInteractionPointers);window.removeEventListener("resize",cancelInteractionPointers);
+  canvas.removeEventListener("pointerdown",down);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointercancel",up);canvas.removeEventListener("lostpointercapture",up);
   canvas.remove();bar.remove();onModeChange(false);
  }
  return Object.freeze({setSymbol:load,refreshLayout,destroy,get enabled(){return enabled;}});
