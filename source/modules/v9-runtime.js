@@ -136,6 +136,16 @@ function transitionToIndex(index){
  if(normalized===desiredTarget().symbolIndex)return;
  requestTransition({symbolIndex:normalized});
 }
+/* V9 K-line keyboard navigation: left=previous symbol, right=next symbol. */
+lifecycle.listen(document,"keydown",event=>{
+ if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
+ const target=event.target;
+ if(target&&(target.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))return;
+ if(destroyed||isRuntimeHidden()||interactionLocks.size||!sessionQueue.length)return;
+ event.preventDefault();
+ const base=desiredTarget().symbolIndex;
+ transitionToIndex(base+(event.key==="ArrowRight"?1:-1));
+},{capture:true,passive:false});
 function startSymbolRotation(){if(destroyed||isRuntimeHidden())return;sendLogoState();scheduleSymbolRotation();}
 function stopSymbolRotation(){clearRotationTimers();transitionActive=false;activeTarget=null;queuedTarget=null;app.classList.remove("is-symbol-transitioning");}
 async function refreshCardQuotes(){
