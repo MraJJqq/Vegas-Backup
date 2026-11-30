@@ -1,5 +1,5 @@
 # SHA-1 Git blob manifest: complete upstream V9 source plus preserved backup-only files.
-# Upstream: MraJJqq/V9@3e7222e9c96c22ba72100e9d400da3831b5f1424
+# Upstream: MraJJqq/V9@a3bf8b368605f48f486f492e01a15c8e767367e0
 f896ca1564357fc4cdb4b59fc303b7f3e83a0f0d  source/.github/workflows/ci.yml  (817 bytes)
 4ce05abc548f3bd1014ce3d6ed5e1354d8fdae8e  source/.github/workflows/pages.yml  (638 bytes)
 4e42c522bfa560df9c5dadb4a619b77ebf2f39ab  source/.github/workflows/validate-kline.yml  (695 bytes)
@@ -38,7 +38,7 @@ d0b568b03d2cc9bb0911f443e47e7b213b154488  source/assets/logos/Stocks/tsmc.svg  (
 8e0d1c19930749f8252281b220e265b4644b25b8  source/background/background.css  (179 bytes)
 f1a638e9d7b45ab9620cf1191511ff85398dff5b  source/cards/rolling-cards.css  (1814 bytes)
 f1867877fb24f1e1c9caf8c772a912c61d34afa1  source/cards/rolling-cards.js  (10955 bytes)
-e73e1797801a224a5ef1358053ce5519dc41f1db  source/index.html  (2040 bytes)
+da06dbfc3a36eaca728074aca43b9a37b6243545  source/index.html  (2609 bytes)
 9eca3997510ab70117b2c8d8a0877d59f9f02b3e  source/kline/cache-standard.md  (5446 bytes)
 e1d07c0cf8665582a0996a9de6b9de175f228dcd  source/kline/ema-engine.js  (1770 bytes)
 da29aef7aa207b9632482d303d4ab5568a3a41ab  source/kline/gate-kline-controller.js  (49170 bytes)
@@ -56,8 +56,8 @@ a4c1fe60b90cc3eb580a45b32913a1c8fd17ed29  source/modules/logo/logo.js  (3919 byt
 85061f0f47224398c62278c999a5690a75a5d021  source/modules/shared/lifecycle.js  (2593 bytes)
 2d6822edc3074604092e8ed2e5e242736f5cccc1  source/modules/shared/page-lifecycle-v9.js  (1737 bytes)
 900ace4bdb997d024e021a69153599007c19f06d  source/modules/shared/universe-v9.js  (1005 bytes)
-e8ce8c5468a2504d804aeb753416c00593ee0271  source/modules/timeframe-switch/index.html  (5063 bytes)
-16f82a71d0ea3f49158eb8b75b0bf86453d66122  source/modules/v9-runtime.js  (15097 bytes)
+5ca110d04a23cf3ea448b1e35bf2fc4ee4fcb799  source/modules/timeframe-switch/index.html  (5508 bytes)
+01925c04778ca7bfdc1604ad1c84355c32bef33d  source/modules/v9-runtime.js  (15650 bytes)
 98ec053e641d1a108ff21734d306613c262fe0bf  source/package.json  (197 bytes)
 0feb267a904002501a05932fb205263cee4ad5f8  source/service-worker.js  (2054 bytes)
 d03f055a47aa5c95a3fd61dd432c47e4c7f34598  source/tests/app-update.test.mjs  (1983 bytes)
