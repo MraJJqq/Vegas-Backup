@@ -27,4 +27,4 @@ The root-level `.github/workflows/pages.yml` publishes the contents of `source/`
 - Three Vegas-Backup-only signal-ticker files are retained; they are not substituted for V9's current bottom-signal system.
 - `ARCHIVE/FILE-MANIFEST.txt` records every V9 source blob plus the retained backup-only files.
 
-Upstream baseline: `MraJJqq/V9@bb78e616ba31afa5301b89e76fd65dc82b4bce8b`.
+Upstream baseline: `MraJJqq/V9@a3bf8b368605f48f486f492e01a15c8e767367e0`.
