@@ -1,4 +1,0 @@
-/* Readiness and visibility only; geometry is owned by the full-screen dynamic system. */
-#timeframe-frame{opacity:0;transition:opacity .12s ease-out}
-#timeframe-frame.is-ready{opacity:1}
-html.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}
