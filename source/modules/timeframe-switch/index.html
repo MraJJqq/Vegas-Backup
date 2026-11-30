@@ -69,9 +69,22 @@ wheel.addEventListener('wheel',function(e){
   e.preventDefault();target=null;pos+=e.deltaY*0.0025;vel=0;
   clearTimeout(idle);idle=setTimeout(function(){target=Math.round(pos)},90);
 },{passive:false});
+function handleArrowKey(k){
+  if(k!=='ArrowUp'&&k!=='ArrowDown')return;
+  if(drag)return;
+  var base=target!==null?target:Math.round(pos);
+  target=base+(k==='ArrowDown'?1:-1);vel=0;
+}
+addEventListener('keydown',function(e){
+  var k=e.key;if(k!=='ArrowUp'&&k!=='ArrowDown')return;
+  e.preventDefault();handleArrowKey(k);
+});
 wheel.addEventListener('periodchange',function(e){pendingPeriod=e.detail});
 window.addEventListener('message',function(e){
   if(e.origin!==location.origin||e.source!==parent)return;
+  if(e.data&&e.data.type==='VEGAS_TIMEFRAME_KEYDOWN'&&(e.data.key==='ArrowUp'||e.data.key==='ArrowDown')){
+    handleArrowKey(e.data.key);return;
+  }
   if(e.data&&e.data.type==='VEGAS_TIMEFRAME_SET'&&RAW.indexOf(e.data.timeframe)>=0){
     var index=RAW.indexOf(e.data.timeframe);pos=index;target=index;vel=0;cur=index;render();
   }
