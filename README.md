@@ -26,4 +26,4 @@ The root-level `.github/workflows/pages.yml` publishes the contents of `source/`
 - No runtime import or asset path points to the V9 repository.
 - `ARCHIVE/FILE-MANIFEST.txt` records every V9 source blob plus the retained backup-only files.
 
-Upstream baseline: `MraJJqq/V9@3dacb97043e7b2bcf8291b2a4abbbf6b58cef9b4`.
+Upstream baseline: `MraJJqq/V9@b08a5daf45e78c1bb21438421a7f79efd9f3240a`.
