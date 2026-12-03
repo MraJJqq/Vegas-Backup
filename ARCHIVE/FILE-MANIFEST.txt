@@ -1,5 +1,5 @@
 # SHA-1 Git blob manifest: current independent V9 source tree and retained backup-only files.
-# Upstream: MraJJqq/V9@3dacb97043e7b2bcf8291b2a4abbbf6b58cef9b4
+# Upstream: MraJJqq/V9@b08a5daf45e78c1bb21438421a7f79efd9f3240a
 f896ca1564357fc4cdb4b59fc303b7f3e83a0f0d  source/.github/workflows/ci.yml  (817 bytes)
 2b324f98154969793bfa5e2fca945f7ee95840c4  source/.github/workflows/kline-integrity-tests.yml  (616 bytes)
 4ce05abc548f3bd1014ce3d6ed5e1354d8fdae8e  source/.github/workflows/pages.yml  (638 bytes)
@@ -44,9 +44,9 @@ f71daa69a84cef8af653a5ba55d60e29b566f143  source/cards/rolling-cards.js  (11646 
 9eca3997510ab70117b2c8d8a0877d59f9f02b3e  source/kline/cache-standard.md  (5446 bytes)
 e1d07c0cf8665582a0996a9de6b9de175f228dcd  source/kline/ema-engine.js  (1770 bytes)
 3101e9782043c55e126facc0d7a9525f6eaa56ee  source/kline/gate-kline-controller.js  (65036 bytes)
-50284c2610e8d044e1ab9acf78a5382c8912d00f  source/kline/v9-kline-view.js  (11006 bytes)
+30a4985d6d81761e8108bd3f0e733207478b385d  source/kline/v9-kline-view.js  (11010 bytes)
 5e569fdb835ad1c1e717ed134dcfb7660173edcb  source/kline/v9-vegas-ema.js  (4357 bytes)
-b229d9fc2e62a59c76f02b6bc292f8e4f0a24d36  source/kline/v9-viewport-state.js  (2443 bytes)
+5de447dddff304d60ec8abd416d187f5b3e7444a  source/kline/v9-viewport-state.js  (2614 bytes)
 0af448b60150caa69c95124984733cf4f039680c  source/modules/drawing-tools/v9-drawing-tools.js  (17587 bytes)
 1ab93849cfebdd11eb4f957402e9a19e881f6450  source/modules/kline-rotation-pause.js  (1887 bytes)
 af7689c7a0239245ccc0ad24d805dad70c0da7b7  source/modules/logo/logo.css  (2087 bytes)
@@ -64,7 +64,7 @@ a4c1fe60b90cc3eb580a45b32913a1c8fd17ed29  source/modules/logo/logo.js  (3919 byt
 356ea5cc5378af8dd8aaa719eec976d7edbb14c9  source/tests/app-update.test.mjs  (1983 bytes)
 f662e2cc1e77c6388ba8ec598f093a6f345138c0  source/tests/backfill-system.test.mjs  (4434 bytes)
 5f219dba73c1e56a0efe88040b04e5dfd704545e  source/tests/kline-controller.test.mjs  (49907 bytes)
-8cdda4c7df97a14503fca5852447b90f5a3b72b8  source/tests/system-contracts.test.mjs  (13307 bytes)
+d266aad0e20b1720de2ccceb8c02d6b0c987619e  source/tests/system-contracts.test.mjs  (14298 bytes)
 a765d6f9760d765fba44f2c7c34f9f0d7fad320b  source/tools/validate_v9.py  (20235 bytes)
 f124a86c0667a6232c30cfb4d75232f69688d2e4  source/version.json  (79 bytes)
 739f16bf495beff166d556b48bafbca551686e69  .github/workflows/pages.yml  (655 bytes)
