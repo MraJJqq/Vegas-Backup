@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
-const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1 });
+const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
 globalThis.window = { indexedDB: globalThis.indexedDB };
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { storage: { estimate: async () => ({ usage: 1, quota: 100 }) } } });
 
-class TestWebSocket { static OPEN = 1; constructor() { this.readyState = 0; } send() {} close() { this.readyState = 3; } }
+class TestWebSocket { static OPEN = 1; static instances = []; constructor(url) { this.url = url; this.readyState = 0; this.sent = []; TestWebSocket.instances.push(this); } send(value) { this.sent.push(JSON.parse(value)); } open() { this.readyState = TestWebSocket.OPEN; this.onopen?.(); } message(value) { this.onmessage?.({ data: JSON.stringify(value) }); } close() { this.readyState = 3; } }
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: TestWebSocket });
 
 function response(rows) { return { ok: true, status: 200, json: async () => rows }; }
@@ -84,12 +84,69 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
+test("same-timestamp merge keeps the newer WebSocket candle over a later stale REST response", () => {
+  const rest = candle(100, 100);
+  const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
+  assert.equal(mergeCandleRows([websocket], [rest])[0].c, websocket.c);
+  assert.equal(mergeCandleRows([rest], [{ ...candle(100, 160), _wsReceivedAt: 3000 }])[0].c, 161);
+});
+
+test("a stale REST response cannot overwrite a WebSocket candle already persisted", async () => {
+  const contract = "SIM_REST_WS_RACE_USDT", key = "gate-usdt:" + contract + ":1H";
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const restRows = [candle(current - 2 * hour), candle(current - hour), candle(current, 100)];
+  const oldFetch = globalThis.fetch;
+  let releaseRest;
+  let markRequested;
+  const requested = new Promise(resolve => { markRequested = resolve; });
+  const delayedRest = new Promise(resolve => { releaseRest = resolve; });
+  globalThis.fetch = async () => { markRequested(); return delayedRest; };
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    const selecting = controller.select("SIM_REST_WS_RACE", contract, "1H");
+    await wait(requested);
+    const socket = TestWebSocket.instances.at(-1);
+    assert.ok(socket, "WebSocket must be active while REST is pending");
+    socket.open();
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1h_" + contract, t: current, o: 150, h: 153, l: 148, c: 152, v: 5
+    }] });
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const liveRow = await readStore("candleRows", key + "|" + current);
+    assert.equal(liveRow?.c, 152, "the newer WebSocket row must reach IndexedDB before REST resolves");
+    releaseRest(response(restRows));
+    await wait(selecting);
+    const finalRow = await readStore("candleRows", key + "|" + current);
+    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("debounced websocket writes merge distinct candle timestamps", () => {
   const a = candle(100), b = candle(200);
   const merged = mergePendingWriteRows({ rows: [a], done: true, status: "ok" }, { rows: [b], done: true, status: "ok" });
   assert.deepEqual(merged.rows.map(row => row.t), [100, 200]);
   assert.equal(merged.done, true);
 });
+test("invalidates a completed-history marker when persisted candle count or boundaries disagree", () => {
+  const rows = [candle(hour), candle(2 * hour)];
+  const meta = { historyBoundaryReached: true, candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };
+  assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);
+  assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);
+  assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
+});
+
+test("persisted history verification compares every candle OHLCV value", () => {
+  const rows = [candle(hour, 100), candle(2 * hour, 110), candle(3 * hour, 120)];
+  assert.equal(areCandleSeriesEqual(rows, rows.map(row => ({ ...row })), "1H"), true);
+  const corrupted = rows.map(row => ({ ...row }));
+  corrupted[1].c += 0.5;
+  assert.equal(areCandleSeriesEqual(corrupted, rows, "1H"), false);
+  assert.equal(areCandleSeriesEqual(rows.slice(1), rows, "1H"), false);
+});
+
 test("detects isolated and consecutive historical gaps", () => {
   const rows = [candle(0), candle(2 * hour), candle(6 * hour)];
   assert.deepEqual(findCandleGaps(rows, "1H"), [
@@ -154,15 +211,84 @@ test("2H aggregation rejects a missing first or second historical 1H candle", ()
   assert.equal(secondMissing.some(row => row.t === utc("2026-11-21T14:00:00Z")), false);
 });
 
-test("2H aggregation preserves OHLC and partial active bucket across UTC boundary", () => {
+test("2H live aggregation emits a provisional candle only when the even-hour opening 1H candle exists", () => {
+  const start = utc("2026-11-21T22:00:00Z");
+  const oneHour = aggregate2HLive([candle(start, 100)], Date.parse("2026-11-21T22:30:00Z"));
+  assert.deepEqual(oneHour, [{ t: start, o: 100, h: 102, l: 98, c: 101, v: 1 }]);
+  const missingOpeningHour = aggregate2HLive([candle(start + hour, 110)], Date.parse("2026-11-21T23:30:00Z"));
+  assert.deepEqual(missingOpeningHour, [], "an odd-hour candle must not be relabeled as the 2H opening candle");
+  const pair = aggregate2HLive([candle(start, 100), candle(start + hour, 110)], Date.parse("2026-11-21T23:30:00Z"));
+  assert.deepEqual(pair, [{ t: start, o: 100, h: 112, l: 98, c: 111, v: 2 }]);
+});
+
+test("2H live aggregation keeps provisional candles aligned across UTC even-hour boundaries", () => {
+  const start = utc("2026-11-21T22:00:00Z");
+  const nextStart = utc("2026-11-22T00:00:00Z");
+  const previousHourOnly = aggregate2HLive([candle(start + hour, 110)], Date.parse("2026-11-21T23:45:00Z"));
+  assert.deepEqual(previousHourOnly, []);
+  const nextBucket = aggregate2HLive([candle(nextStart, 120)], Date.parse("2026-11-22T00:15:00Z"));
+  assert.deepEqual(nextBucket, [{ t: nextStart, o: 120, h: 122, l: 118, c: 121, v: 1 }]);
+});
+
+test("2H live aggregation switches buckets at the UTC two-hour boundary", () => {
+  const rows = [candle(utc("2026-11-21T22:00:00Z"), 100), candle(utc("2026-11-21T23:00:00Z"), 110), candle(utc("2026-11-22T00:00:00Z"), 120)];
+  const live = aggregate2HLive(rows, Date.parse("2026-11-22T00:15:00Z"));
+  assert.deepEqual(live, [{ t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121, v: 1 }]);
+  const closed = aggregate2H(rows, Date.parse("2026-11-22T00:15:00Z"));
+  assert.equal(closed.some(row => row.t === utc("2026-11-21T22:00:00Z")), true);
+  assert.equal(closed.some(row => row.t === utc("2026-11-22T00:00:00Z")), false);
+});
+
+test("2H aggregation emits only complete closed 1H pairs across UTC boundary", () => {
   const now = Date.parse("2026-11-22T00:30:00Z");
   const rows = aggregate2H([
     candle(utc("2026-11-21T22:00:00Z"), 100),
     candle(utc("2026-11-21T23:00:00Z"), 110),
     candle(utc("2026-11-22T00:00:00Z"), 120)
   ], now);
-  assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111 });
-  assert.deepEqual(rows.find(row => row.t === utc("2026-11-22T00:00:00Z")), { t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121 });
+  assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111, v: 2 });
+  assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
+});
+
+test("2H controller subscribes to Gate 1H websocket, renders live candles, and persists only closed 2H bars", async () => {
+  const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
+  const start = utc("2026-11-21T22:00:00Z");
+  const oldFetch = globalThis.fetch, oldNow = Date.now;
+  let rendered = [], emaRendered = [];
+  const frame = { contentWindow: {
+    setCandles: rows => { rendered = rows; },
+    setVegasEmaCandles: rows => { emaRendered = rows; },
+    setHistoryStatus: () => {}
+  }};
+  const controller = createGateKlineController({ frame, instruments: [{ symbol: "SIM_WS_2H", gateContract: contract }], isHidden: () => false, enableHistoryBackfill: false });
+  Date.now = () => Date.parse("2026-11-21T22:30:00Z");
+  globalThis.fetch = async () => response([candle(start - 2 * hour, 90), candle(start - hour, 95), candle(start, 100)]);
+  try {
+    await controller.select("SIM_WS_2H", contract, "2H");
+    const socket = TestWebSocket.instances.at(-1);
+    assert.ok(socket, "controller creates a websocket for 2H");
+    socket.open();
+    assert.ok(socket.sent.some(item => item.event === "subscribe" && item.payload[0] === "1h" && item.payload[1] === contract), "2H subscribes to Gate 1H updates");
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start, o: 100, h: 105, l: 98, c: 104, v: 2 }] });
+    assert.equal(rendered.find(row => row.t === start)?.c, 104, "first hourly update appears in the provisional 2H candle");
+    Date.now = () => Date.parse("2026-11-21T23:30:00Z");
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + hour, o: 104, h: 108, l: 102, c: 107, v: 3 }] });
+    assert.equal(rendered.find(row => row.t === start)?.c, 107, "second hourly update refreshes the same 2H candle");
+    Date.now = () => Date.parse("2026-11-22T00:05:00Z");
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
+    assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally");
+    assert.ok(emaRendered.some(row => row.t === start), "closed 2H candle is supplied to EMA");
+    assert.equal(emaRendered.some(row => row.t === start + 2 * hour), false, "provisional 2H candle is excluded from EMA");
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const closed = await readStore("candleRows", key + "|" + start);
+    const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
+    assert.equal(closed?.c, 107, "closed 2H candle is persisted");
+    assert.equal(provisional, null, "unclosed 2H candle is not persisted");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+    Date.now = oldNow;
+  }
 });
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
@@ -195,7 +321,7 @@ test("controller repairs a real latest-end gap and persists verified candles", a
   }
 });
 
-test("controller retries transient Gate 429 and 5xx responses before accepting fresh candles", async () => {
+test("controller retries transient Gate 408, 429 and 5xx responses before accepting fresh candles", async () => {
   const contract = "SIM_RETRY_USDT";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
@@ -203,8 +329,9 @@ test("controller retries transient Gate 429 and 5xx responses before accepting f
   let calls = 0;
   globalThis.fetch = async () => {
     calls++;
-    if (calls === 1) return { ok: false, status: 429, json: async () => [] };
-    if (calls === 2) return { ok: false, status: 503, json: async () => [] };
+    if (calls === 1) return { ok: false, status: 408, json: async () => [] };
+    if (calls === 2) return { ok: false, status: 429, json: async () => [] };
+    if (calls === 3) return { ok: false, status: 503, json: async () => [] };
     return response(rows);
   };
   let resolveRepaired;
@@ -215,7 +342,7 @@ test("controller retries transient Gate 429 and 5xx responses before accepting f
   try {
     await controller.select("SIM_RETRY", contract, "1H");
     await wait(repairedPromise, 20000);
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -609,6 +736,27 @@ test("controller loads and updates candles directly from Gate without a cloud sn
 });
 
 
+test("selecting the same timeframe again forces a fresh Gate latest request inside the 60s throttle window", async () => {
+  const contract = "SIM_FORCE_SELECT_REFRESH_USDT";
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
+  const oldFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return response(rows); };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false
+  });
+  try {
+    await controller.select("SIM_FORCE_SELECT_REFRESH", contract, "1H");
+    assert.equal(calls, 1);
+    await controller.select("SIM_FORCE_SELECT_REFRESH", contract, "1H");
+    assert.equal(calls, 2, "a repeated selection must bypass the 60-second latest-request throttle");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("does not rewrite unchanged candle rows during a latest refresh", async () => {
   const contract = "SIM_INCREMENTAL_WRITE_USDT";
   const current = Math.floor(Date.now() / 3600000) * 3600;
@@ -652,14 +800,15 @@ test("reuses a valid full-history EMA cache after controller restart", async () 
     return response(rows.slice(-limit));
   };
   const instruments = [{ symbol: "SIM_EMA_REUSE", gateContract: contract }];
-  const first = createGateKlineController({ instruments, isHidden: () => false });
-  const second = createGateKlineController({ instruments, isHidden: () => false });
+  const observedStates = [];
+  const first = createGateKlineController({ instruments, isHidden: () => false, onState: state => { observedStates.push(state); } });
+  const second = createGateKlineController({ instruments, isHidden: () => false, onState: state => { observedStates.push(state); } });
   const Store = globalThis.IDBObjectStore, originalPut = Store.prototype.put;
   let secondCandlePuts = 0;
   const waitComplete = async controller => {
     const deadline = Date.now() + 12000;
     while (controller.state.historyQueue.completed < 1) {
-      if (Date.now() > deadline) throw new Error("Timed out waiting for full-history EMA preparation");
+      if (Date.now() > deadline) throw new Error("Timed out waiting for full-history EMA preparation: "+JSON.stringify(observedStates.slice(-12)));
       await new Promise(resolve => setTimeout(resolve, 10));
     }
   };
@@ -680,5 +829,173 @@ test("reuses a valid full-history EMA cache after controller restart", async () 
     assert.equal(secondCandlePuts, 0, "full-history verification must not rewrite cached candles");
   } finally {
     Store.prototype.put = originalPut;first.destroy();second.destroy();globalThis.fetch = oldFetch;
+  }
+});
+
+
+test("history completion requires persisted IndexedDB range, continuity and latest coverage", () => {
+  const now = Date.now();
+  const current = Math.floor(now / 3600000) * 3600;
+  const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
+  const meta = {
+    cacheMode: "indexeddb", historyBoundaryReached: true, historyComplete: true,
+    latestGapStatus: "clear", candleCount: rows.length,
+    oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t
+  };
+  assert.equal(isHistorySnapshotVerified(meta, rows, "1H", now), true);
+  assert.equal(isHistorySnapshotVerified({...meta, cacheMode: "memory"}, rows, "1H", now), false);
+  assert.equal(isHistorySnapshotVerified({...meta, candleCount: rows.length - 1}, rows, "1H", now), false);
+  assert.equal(isHistorySnapshotVerified({...meta, historyComplete: false}, rows, "1H", now), false);
+  assert.equal(isHistorySnapshotVerified(meta, [rows[0], rows[2]], "1H", now), false);
+});
+
+test("requires Gate candle volume and verifies 2H volume aggregation", () => {
+  const now = Date.parse("2026-11-22T00:30:00Z");
+  const first = candle(utc("2026-11-21T22:00:00Z"));
+  const second = { ...candle(utc("2026-11-21T23:00:00Z"), 110), v: 3 };
+  const [combined] = aggregate2H([first, second], now);
+  assert.equal(combined.v, 4);
+  assert.equal(isValidCandle({ ...first, v: undefined }, "1H"), false);
+  assert.equal(areCandleSeriesEqual([first], [{ ...first, v: 2 }], "1H"), false);
+});
+
+
+test("2H source mismatch prevents diagnostic series verification", () => {
+  assert.equal(isTwoHourSourceCheckVerified({
+    missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
+  }), true);
+  assert.equal(isTwoHourSourceCheckVerified({
+    missingOrExtraPairs: 1, ohlcvMismatches: 0, volumeVerification: "failed"
+  }), false);
+  assert.equal(isTwoHourSourceCheckVerified({
+    missingOrExtraPairs: 0, ohlcvMismatches: 1, volumeVerification: "failed"
+  }), false);
+  assert.equal(isTwoHourSourceCheckVerified(null), false);
+});
+
+test("full 110-series patrol isolates one failed series and completes the remaining queue", async () => {
+  const instruments = Array.from({ length: 22 }, (_, index) => ({
+    symbol: "SIM_PATROL_" + index, gateContract: "SIM_PATROL_" + index + "_USDT"
+  }));
+  const active = instruments[21];
+  const now = Date.now();
+  const oldFetch = globalThis.fetch;
+  let failedOnce = false;
+  const states = [];
+  let pauseFirstRound = true, duplicateSelectPromise = null, controller;
+  controller = createGateKlineController({
+    instruments, isHidden: () => false,
+    onState: state => {
+      states.push(state);
+      if (state.status === "gap-patrol-started" && pauseFirstRound) {
+        pauseFirstRound = false;
+        controller.suspend();
+      } else if (state.status === "gap-patrol-started" && !duplicateSelectPromise) {
+        duplicateSelectPromise = controller.select(active.symbol, active.gateContract, "4H");
+      }
+    }
+  });
+  const expectedFor = tf => expectedLatestCandleTimestamp(tf, now);
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    const contract = url.searchParams.get("contract");
+    const interval = url.searchParams.get("interval");
+    if (contract === instruments[0].gateContract && interval === "1h" && !url.searchParams.has("from") && !failedOnce) {
+      failedOnce = true;
+      return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
+    }
+    if (url.searchParams.has("from")) return response([]);
+    const tf = interval === "1d" ? "D" : interval === "8h" ? "8H" : interval === "4h" ? "4H" : null;
+    if (tf) {
+      const step = tf === "D" ? 86400 : tf === "8H" ? 28800 : 14400;
+      const last = expectedFor(tf);
+      return response([candle(last - 2 * step), candle(last - step), candle(last)]);
+    }
+    // Gate's 1h endpoint serves both 1H and 2H series; 2H aggregation needs complete hourly pairs.
+    const last1H = expectedFor("1H");
+    const last2H = expectedFor("2H");
+    const start = Math.min(last1H, last2H) - 4 * hour;
+    const end = Math.max(last1H, last2H) + hour;
+    const hourlyRows = [];
+    for (let timestamp = start; timestamp <= end; timestamp += hour) hourlyRows.push(candle(timestamp));
+    return response(hourlyRows);
+  };
+  try {
+    const selecting = controller.select(active.symbol, active.gateContract, "4H");
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && state.interrupted)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(states.some(state => state.status === "gap-patrol-completed" && state.interrupted), "the first patrol must stop when suspended");
+    controller.resume();
+    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && !state.interrupted)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const result = states.find(state => state.status === "gap-patrol-completed" && !state.interrupted);
+    await wait(selecting, 10000);
+    await wait(duplicateSelectPromise, 10000);
+    assert.ok(result, "the patrol must finish after resume");
+    assert.equal(result.total, 110);
+    assert.equal(result.concurrency, 2);
+    assert.equal(result.completed, 109, JSON.stringify(result));
+    assert.equal(result.failed, 1, JSON.stringify(result));
+    assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
+    assert.equal(controller.state.historyQueue.total, 110);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("runtime mode delegates historical gaps without starting the controller patrol", async () => {
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const oldFetch = globalThis.fetch, requests = [], states = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input)); requests.push(url);
+    return response([candle(current - 2 * hour), candle(current)]);
+  };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false,
+    onState: state => states.push(state)
+  });
+  try {
+    await controller.select("SIM_DELEGATED", "SIM_DELEGATED_USDT", "1H");
+    assert.ok(states.some(state => state.status === "latest-gap-check-delegated"));
+    assert.equal(states.some(state => state.status === "gap-patrol-started"), false);
+    assert.equal(requests.some(url => url.searchParams.has("from")), false);
+    assert.equal(controller.state.historyQueue.running, false);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+
+test("daily REST refresh persists the matching EMA cache when history backfill is delegated", async () => {
+  const contract = "SIM_DAILY_EMA_PERSIST_USDT", key = "gate-usdt:" + contract + ":D";
+  const last = expectedLatestCandleTimestamp("D");
+  const rows = [candle(last - 2 * 86400), candle(last - 86400), candle(last)];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("interval"), "1d");
+    return response(rows);
+  };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false
+  });
+  try {
+    await controller.select("SIM_DAILY_EMA_PERSIST", contract, "D");
+    const meta = await readStore("seriesMeta", "ema|" + key);
+    assert.ok(meta, "daily EMA metadata must be persisted after REST refresh");
+    assert.equal(meta.candleCount, rows.length);
+    assert.equal(meta.newestTimestamp, last);
+    assert.equal(meta.newestClose, rows.at(-1).c);
+    const newestEma = await readStore("emaRows", key + "|" + last);
+    assert.ok(newestEma, "the newest daily candle must have a persisted EMA row");
+    assert.equal(newestEma.sourceClose, rows.at(-1).c);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
   }
 });

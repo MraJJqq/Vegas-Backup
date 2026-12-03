@@ -216,10 +216,13 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db\)/);
   assert.match(controller, /timezone=utc8/);
-  assert.match(controller, /timeframe==="2H"\|\|timeframe==="D"/);
+  assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
+  assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
+  assert.match(controller, /normalize\(message\.result,"1H"\)/);
+  assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(rows,emaValues\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(rows\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,emaValues\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows\)/);
   assert.doesNotMatch(controller, /w\.setVegasEmaCandles\?\.\(complete\?rows:\[\]\)/);
   assert.doesNotMatch(controller, /payload\.ema|cloudEma/);
   assert.match(controller, /from "\.\/ema-engine\.js\?v=/);

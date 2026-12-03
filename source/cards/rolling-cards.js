@@ -63,9 +63,9 @@ for(var j=0;j<N;j++)flush(j);
 
 /* ---- 布局（尺寸变化时才算） ---- */
 var Wd=0,Hd=0,bs=1,Rx=1,Ry=0,x0=0,y0=0;
-function layout(){
+function layout(force){
   var nextWidth=vp.clientWidth,nextHeight=vp.clientHeight;
-  if(nextWidth===Wd&&nextHeight===Hd)return;
+  if(!force&&nextWidth===Wd&&nextHeight===Hd)return;
   Wd=nextWidth;Hd=nextHeight;
   /* 小屏减少可见卡片数量，优先保证卡片文字可读；卡片原始样式与交互不变。 */
   SHOW=Wd<500?2.2:Wd<900?2.8:3.6;
@@ -162,7 +162,8 @@ function end(e){
     var v=fling(performance.now());vel=v>FLING_MAX?FLING_MAX:v<-FLING_MAX?-FLING_MAX:v;
     setDir();if(paused&&(vel>.3||vel<-.3))paused=false;
   }else if(e.type==="pointerup"){                          // 卡片点按选择；双击仍暂停 / 继续
-    if(tapSymbol)window.parent.postMessage({type:"VEGAS_CARD_SELECT",symbol:tapSymbol},location.origin);
+    var hit=document.elementFromPoint(e.clientX,e.clientY),card=hit&&hit.closest?hit.closest(".c"):null;
+    if(tapSymbol&&card&&card.dataset.symbol===tapSymbol)window.parent.postMessage({type:"VEGAS_CARD_SELECT",symbol:tapSymbol},location.origin);
     var t=performance.now();
     if(t-lastTap<320){paused=!paused;lastTap=0}else lastTap=t;
   }
@@ -185,8 +186,19 @@ document.addEventListener("visibilitychange",function(){if(document.hidden)stop(
 window.addEventListener("pagehide",function(){stop();intersectionObserver?.disconnect();resizeObserver?.disconnect()});
 window.addEventListener("pageshow",function(){if(intersectionObserver)intersectionObserver.observe(ring);if(resizeObserver)resizeObserver.observe(vp);wake()});
 if("IntersectionObserver" in window){intersectionObserver=new IntersectionObserver(function(en){vis=en[0].isIntersecting;if(vis)wake()});intersectionObserver.observe(ring)}
-var lr=0,intersectionObserver=null,resizeObserver=null;
+var lr=0,intersectionObserver=null,resizeObserver=null,orientationRaf=0;
 function relayout(){lr=0;layout();wake()}
+function refreshAfterOrientation(){
+  if(orientationRaf)cancelAnimationFrame(orientationRaf);
+  orientationRaf=requestAnimationFrame(function(){
+    orientationRaf=requestAnimationFrame(function(){
+      orientationRaf=0;layout(true);wake();
+    });
+  });
+}
+window.addEventListener("orientationchange",refreshAfterOrientation);
+window.addEventListener("resize",refreshAfterOrientation);
+if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener("change",refreshAfterOrientation);
 if("ResizeObserver" in window){resizeObserver=new ResizeObserver(function(){if(!lr)lr=requestAnimationFrame(relayout)});resizeObserver.observe(vp)}
 else addEventListener("resize",function(){if(!lr)lr=requestAnimationFrame(relayout)});
 

@@ -112,8 +112,10 @@ if "instruments:GATE_INSTRUMENTS" not in runtime:
     fail("K-line patrol must receive the authoritative V9 instrument universe")
 if "gap-patrol-started" not in controller or "gap-patrol-completed" not in controller:
     fail("K-line patrol lifecycle status reporting is missing")
-if "&&!forceLatestSweep)continue" not in controller:
+if "failed.has(key)" not in controller or "retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep" not in controller:
     fail("a fresh page-open patrol must retry pending series regardless of their previous backoff time")
+if "const concurrency=Math.min(2,total)" not in controller:
+    fail("K-line patrol must use bounded concurrency so one long history cannot starve the other series")
 
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
 if (ROOT / "modules/timeframe-switch/host.css").exists():
@@ -149,11 +151,21 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,"latest-data-updated")')
+latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
 gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
 latest_ema = controller.find("await updateEmaCache(key,repaired)")
 if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
-    fail("EMA cache must be updated only after the latest sequence passes gap repair and coverage verification")
+    fail("legacy foreground EMA updates must remain after latest gap repair and coverage verification")
+delegated_start = controller.find("if(!enableHistoryBackfill){")
+delegated_end = controller.find("return true;", delegated_start)
+delegated_block = controller[delegated_start:delegated_end] if delegated_start >= 0 and delegated_end >= 0 else ""
+if "if(tf===\"D\")await updateEmaCache(key,merged);" not in delegated_block or delegated_block.count("updateEmaCache") != 1:
+    fail("delegated foreground refresh may persist EMA only for daily REST candles; independent backfill remains isolated")
+backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
+    fail("independent backfill must not update EMA rows or EMA metadata")
+if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "void backfill.start()" not in runtime:
+    fail("runtime must start the independent backfill engine and disable controller-owned history repair")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
@@ -185,16 +197,18 @@ if "discardedLegacyArray" not in controller:
 
 
 # All static CSS/JS entry resources use one cache-busting release token.
-STATIC_ASSET_VERSION = "v9-static-20261130-18"
-KLINE_SYNC_VERSION = "v9-local-kline-20261123-1"
-APP_UPDATE_VERSION = "v9-20261130-18"
+STATIC_ASSET_VERSION = "v9-static-20261203-20"
+KLINE_SYNC_VERSION = "v9-local-kline-20261203-19"
+APP_UPDATE_VERSION = "v9-20261203-20"
 static_versions = set()
+static_version_sources = {}
 for page in html_files:
     source = page.read_text(encoding="utf-8")
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
+        static_version_sources.setdefault(match.group(2), []).append(str(page.relative_to(ROOT)))
 if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION}:
-    fail(f"static CSS/JS cache versions are not unified: {sorted(static_versions)}")
+    fail(f"static CSS/JS cache versions are not unified: { {version: sorted(paths) for version, paths in static_version_sources.items()} }")
 if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("home-screen update coordinator entry version is missing")
 if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_file():
@@ -223,10 +237,22 @@ if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not
 kline_tests = (ROOT / "tests/kline-controller.test.mjs").read_text(encoding="utf-8")
 if '2H historical gap windows include the second 1H candle' not in kline_tests:
     fail("2H historical gap paging boundary test is missing")
-if "items.length===1&&isCurrent&&first.t===currentHour" not in controller:
-    fail("the active 2H bucket must preserve its current partial 1H candle")
-if 'page=await older(c,tf,rows[0].t);' not in controller:
-    fail("historical boundary must be independently confirmed")
+if "items.length===1&&isCurrent&&first.t===currentHour" in controller:
+    fail("an incomplete active 1H pair must not be emitted as a 2H candle")
+if "an incomplete active hourly pair must not produce a 2H candle" not in kline_tests:
+    fail("strict 2H active-pair rejection test is missing")
+if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows[0].t,true)' not in controller:
+    fail("historical boundary must be confirmed by probing the complete earlier range")
+if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
+    fail("Gate volume must be retained and aggregated into 2H candles")
+if "ohlcvMismatches" not in controller or "volumeVerification:missingPairs===0&&mismatches===0" not in controller:
+    fail("2H source verification must include volume")
+if "history-page-saved" not in controller or "historyRoundTimer" not in controller:
+    fail("historical pagination must rotate fairly across all series")
+if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
+    fail("persisted EMA values must be independently recalculated before verification")
+if "res.status===408" not in controller or "retryAfter" not in controller:
+    fail("Gate request retry must handle HTTP 408 and Retry-After")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
