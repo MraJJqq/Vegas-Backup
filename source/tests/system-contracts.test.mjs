@@ -238,3 +238,17 @@ test("EMA renders from available local history while backfill continues", async 
 });
 
 
+
+
+test("bottom signal display system and its orphaned modules are fully removed", async () => {
+  const html = await source("index.html");
+  assert.doesNotMatch(html, /bottom-signal|signal-ticker|daily_signals|pending_signals/);
+  for (const path of [
+    "modules/bottom-signal.js",
+    "assets/css/bottom-signal.css",
+    "modules/signal-ticker/signal-ticker.js",
+    "modules/signal-ticker/signal-ticker.css"
+  ]) {
+    await assert.rejects(source(path));
+  }
+});
