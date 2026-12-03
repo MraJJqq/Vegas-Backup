@@ -1,4 +1,4 @@
-# SHA-1 Git blob manifest: complete upstream V9 source plus preserved backup-only files.
+# SHA-1 Git blob manifest: active independent source tree after bottom-signal removal.
 # Upstream: MraJJqq/V9@a3bf8b368605f48f486f492e01a15c8e767367e0
 f896ca1564357fc4cdb4b59fc303b7f3e83a0f0d  source/.github/workflows/ci.yml  (817 bytes)
 4ce05abc548f3bd1014ce3d6ed5e1354d8fdae8e  source/.github/workflows/pages.yml  (638 bytes)
@@ -7,7 +7,6 @@ f81ab3ef14a9c39aede566205b442b9286443b14  source/OPERATING-FLOWS.md  (2133 bytes
 ab011f94de3481cd72a1ffc8f1d3002f8ec229d3  source/README.md  (1337 bytes)
 65a9b51912d1f03a48dc3ad77bb2f9221123c0b8  source/V9_BUILD_SOURCE_SHA  (41 bytes)
 7bde7f49490306674d6d369f7d20b06755a3ceac  source/app-update.js  (2031 bytes)
-ecd69bfae2ac247f40a4465eb21ccebc140a4635  source/assets/css/bottom-signal.css  (356 bytes)
 b26e8b87ee241ac6b9ad6cd6e9ba4b340547cf0c  source/assets/css/full-screen-dynamic.css  (5732 bytes)
 ada573171cec3064374970cd91ec7d565b65ff60  source/assets/css/v9-modules.css  (1084 bytes)
 76369fffa44ba7a70dd85b0f8563e1726b96182c  source/assets/fonts/ChakraPetch-Bold.ttf  (78384 bytes)
@@ -38,14 +37,13 @@ d0b568b03d2cc9bb0911f443e47e7b213b154488  source/assets/logos/Stocks/tsmc.svg  (
 8e0d1c19930749f8252281b220e265b4644b25b8  source/background/background.css  (179 bytes)
 f1a638e9d7b45ab9620cf1191511ff85398dff5b  source/cards/rolling-cards.css  (1814 bytes)
 f1867877fb24f1e1c9caf8c772a912c61d34afa1  source/cards/rolling-cards.js  (10955 bytes)
-da06dbfc3a36eaca728074aca43b9a37b6243545  source/index.html  (2609 bytes)
+24bfa73206b84576ca35a569426375a1af79a055  source/index.html  (2441 bytes)
 9eca3997510ab70117b2c8d8a0877d59f9f02b3e  source/kline/cache-standard.md  (5446 bytes)
 e1d07c0cf8665582a0996a9de6b9de175f228dcd  source/kline/ema-engine.js  (1770 bytes)
 da29aef7aa207b9632482d303d4ab5568a3a41ab  source/kline/gate-kline-controller.js  (49170 bytes)
 7f8a32526217e51020beda53b61ece58d611a5c9  source/kline/v9-kline-view.js  (10680 bytes)
 5e569fdb835ad1c1e717ed134dcfb7660173edcb  source/kline/v9-vegas-ema.js  (4357 bytes)
 b229d9fc2e62a59c76f02b6bc292f8e4f0a24d36  source/kline/v9-viewport-state.js  (2443 bytes)
-d2491825849ea711e5aff354b76cb02f9561fa8d  source/modules/bottom-signal.js  (1840 bytes)
 0af448b60150caa69c95124984733cf4f039680c  source/modules/drawing-tools/v9-drawing-tools.js  (17587 bytes)
 1ab93849cfebdd11eb4f957402e9a19e881f6450  source/modules/kline-rotation-pause.js  (1887 bytes)
 af7689c7a0239245ccc0ad24d805dad70c0da7b7  source/modules/logo/logo.css  (2087 bytes)
@@ -62,10 +60,6 @@ a4c1fe60b90cc3eb580a45b32913a1c8fd17ed29  source/modules/logo/logo.js  (3919 byt
 0feb267a904002501a05932fb205263cee4ad5f8  source/service-worker.js  (2054 bytes)
 d03f055a47aa5c95a3fd61dd432c47e4c7f34598  source/tests/app-update.test.mjs  (1983 bytes)
 fdc650907fcf92156e0f0fee06058231aae47f51  source/tests/kline-controller.test.mjs  (32262 bytes)
-6e358929d239bdc63be700fec114d3577654fdd2  source/tests/system-contracts.test.mjs  (12597 bytes)
+c8205aba51b9acbdf09f029ef43f4f220d14d065  source/tests/system-contracts.test.mjs  (13064 bytes)
 4f3ed07eff96e790d2b377976c48711395c88bcb  source/tools/validate_v9.py  (17642 bytes)
 4119f85a468d4b9e08130576d5e87893f89ed2b2  source/version.json  (79 bytes)
-# Preserved Vegas-Backup-only files:
-a3bd5b59b3c4947089019d03a6352f1b2839837d  source/modules/signal-ticker/signal-ticker.css  (545 bytes)
-d0cb269d1178f68dc987ec7fb1809405dc3e4229  source/modules/signal-ticker/signal-ticker.js  (2089 bytes)
-0410c63dfe73a16cd8a14ac7b2e93245ac4149d9  source/tests/signal-feed.test.mjs  (1066 bytes)
