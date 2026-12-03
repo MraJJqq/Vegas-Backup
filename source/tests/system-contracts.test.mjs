@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { migrateLegacyViewportState, VIEWPORT_STORAGE_KEY } from "../kline/v9-viewport-state.js";
+import { captureViewportState, migrateLegacyViewportState, normalizeViewportState, resolveViewportRight, VIEWPORT_STORAGE_KEY } from "../kline/v9-viewport-state.js";
 
 await import("../modules/shared/instrument-catalog.js");
 const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe-v9.js");
@@ -15,6 +15,23 @@ test("legacy V6 viewport state migrates into the V9 key without being discarded"
   assert.equal(migrated.barW, 11);
   assert.equal(JSON.parse(values.get(VIEWPORT_STORAGE_KEY)).anchorTime, 1700000000);
   assert.equal(values.has("vegas-v6-kline-viewport-v2"), false);
+});
+
+
+test("timeframe switch keeps the shared zoom and reanchors a live-edge view to the newest candle", () => {
+  const oldCandles = Array.from({ length: 5 }, (_, i) => ({ t: 1700000000 + i * 3600 }));
+  const state = captureViewportState(oldCandles, 4.5, 12);
+  const nextCandles = Array.from({ length: 8 }, (_, i) => ({ t: 1700000000 + i * 7200 }));
+  const normalized = normalizeViewportState(state);
+  assert.equal(normalized.barW, 12);
+  assert.equal(normalized.anchorAtLatest, true);
+  assert.equal(resolveViewportRight(nextCandles, normalized, 900), 7.5);
+});
+
+test("timeframe switch preserves a historical time anchor instead of jumping to the live edge", () => {
+  const state = normalizeViewportState({ barW: 10, anchorTime: 1700007200, anchorOffset: 0.25 });
+  const candles = Array.from({ length: 8 }, (_, i) => ({ t: 1700000000 + i * 3600 }));
+  assert.equal(resolveViewportRight(candles, state, 900), 2.25);
 });
 
 test("catalog contains 22 unique instruments", () => {
