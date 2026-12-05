@@ -18,7 +18,7 @@ The immutable `source/` baseline is preserved separately and is also tested by t
 
 ## Independent deployment
 
-The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261205-14/` to GitHub Pages. Enable **Settings → Pages → Build and deployment → GitHub Actions**, then run **Deploy Vegas Backup**.
+The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261205-14/` to GitHub Pages. Enable **Settings → Pages → Build and deployment → GitHub Actions**. Merges to `main` automatically publish the latest synchronized release; **Deploy Vegas Backup** can also be run manually.
 
 ## Independence contract
 
