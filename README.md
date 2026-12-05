@@ -1,12 +1,12 @@
 # VEGAS V9 — Independent Backup
 
-This repository is a complete, independently buildable and deployable copy of VEGAS V9. The application source is under `source/`; it does not fetch application code or assets from the V9 repository at runtime or during build/deploy.
+This repository preserves an immutable historical `source/` baseline and a separately versioned, independently buildable V9 release snapshot. The latest synchronized application is `RELEASES/v9-20261205-14/`; it does not fetch application code or assets from the upstream V9 repository at runtime or during build/deploy.
 
-## Independent restore
+## Restore and test the latest release
 
 1. Clone **Vegas-Backup**.
-2. Open `source/` as the application root.
-3. Run the commands below from `source/`.
+2. Open `RELEASES/v9-20261205-14/` as the current application root.
+3. Run:
 
 ```bash
 npm install --no-save fake-indexeddb@6
@@ -14,16 +14,18 @@ npm test
 npm run validate
 ```
 
+The immutable `source/` baseline is preserved separately and is also tested by the backup CI workflow.
+
 ## Independent deployment
 
-The root-level `.github/workflows/pages.yml` publishes the contents of `source/` to GitHub Pages. Enable **Settings → Pages → Build and deployment → GitHub Actions**, then run the workflow or push to `main`.
+The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261205-14/` to GitHub Pages. Enable **Settings → Pages → Build and deployment → GitHub Actions**, then run **Deploy Vegas Backup**.
 
 ## Independence contract
 
-- All V9 application modules, styles, fonts, icons, logos, data/cache code, service worker, version metadata, tests and validation tools are stored locally under `source/`.
-- CI runs against this repository's own `source/` tree.
-- Pages deploys this repository's own `source/` tree.
+- All current V9 modules, styles, fonts, icons, logos, data/cache code, service worker, version metadata, tests and validation tools are stored in the release snapshot.
+- CI validates both the preserved source baseline and latest release.
+- Pages deploys this repository's own release snapshot.
 - No runtime import or asset path points to the V9 repository.
-- `ARCHIVE/FILE-MANIFEST.txt` records every V9 source blob plus the retained backup-only files.
+- `ARCHIVE/FILE-MANIFEST.txt` records the preserved baseline, current release, and retained backup-only files.
 
-Upstream baseline: `MraJJqq/V9@b08a5daf45e78c1bb21438421a7f79efd9f3240a`.
+Latest upstream release: `MraJJqq/V9@af60aaf3a838b6ed279f378987df20be5b4ac392`.
