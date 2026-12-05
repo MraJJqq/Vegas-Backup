@@ -1,13 +1,13 @@
 # SHA-1 Git blob manifest: immutable source/ baseline, all versioned RELEASES snapshots, and retained backup-only files.
 # Latest upstream: MraJJqq/V9@af60aaf3a838b6ed279f378987df20be5b4ac392
-af9f48b2b2c8350b1ad9789d4c12e851a6327d15  .github/workflows/pages.yml  (672 bytes)
+fc7ed9a6af3dc6d3788f68c129fe8de24a584260  .github/workflows/pages.yml  (701 bytes)
 ccbb3364a93d137adb720b191d7879a539b0c020  .github/workflows/verify-archive.yml  (1381 bytes)
 d2d05a60c16919b4cd7d90c7a57ab62a6fa0f802  ARCHIVE/README.md  (1118 bytes)
 f4e041bbd3c73803383258e708df8c224e508989  ARCHIVE/RESTORE.md  (1319 bytes)
 8441d3e587b269b6c36f9a68cdc6ce88bfad0d54  ARCHIVE/SOURCE-BASELINE.md  (564 bytes)
 fc7b6ec66d2e67f7168ea69fe4335fb65a43453b  ARCHIVE/SYSTEMS-AND-INTERACTIONS.md  (3032 bytes)
 5f03f02ad67cfe9d2b0d73258b912c290e220194  ARCHIVE/VERIFICATION.md  (1177 bytes)
-6d163a2471f2105595bf3598786ea00e3444a8a9  README.md  (1495 bytes)
+38f55fe3785cd113a380a3151617eff9c5f8036f  README.md  (1583 bytes)
 f896ca1564357fc4cdb4b59fc303b7f3e83a0f0d  RELEASES/v9-20261205-13/.github/workflows/ci.yml  (817 bytes)
 2b324f98154969793bfa5e2fca945f7ee95840c4  RELEASES/v9-20261205-13/.github/workflows/kline-integrity-tests.yml  (616 bytes)
 4ce05abc548f3bd1014ce3d6ed5e1354d8fdae8e  RELEASES/v9-20261205-13/.github/workflows/pages.yml  (638 bytes)
