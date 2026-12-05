@@ -13,8 +13,8 @@ The `source/` directory preserves the complete V9 repository tree and all tracke
 ## Latest synchronized release
 
 - Upstream repository: https://github.com/MraJJqq/V9
-- Upstream commit: https://github.com/MraJJqq/V9/commit/4c9862ccdfbe7fdc0c061efaf2a0a4c1f95a15c3
-- Release snapshot: `RELEASES/v9-20261205-13/`
-- Application version: `v9-20261205-13`
+- Upstream commit: https://github.com/MraJJqq/V9/commit/af60aaf3a838b6ed279f378987df20be5b4ac392
+- Release snapshot: `RELEASES/v9-20261205-14/`
+- Application version: `v9-20261205-14`
 
 The immutable `source/` baseline above is preserved unchanged. The latest release is stored separately and is the target used by the backup Pages workflow. The manifest verifies both snapshots.

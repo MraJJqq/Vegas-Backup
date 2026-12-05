@@ -3,8 +3,8 @@
 ## Restore
 
 1. Clone this repository. No checkout of `MraJJqq/V9` is required.
-2. Use `RELEASES/v9-20261205-13/` as the latest synchronized V9 application root. The original `source/` directory remains an immutable historical baseline.
-3. From `RELEASES/v9-20261205-13/`, run:
+2. Use `RELEASES/v9-20261205-14/` as the latest synchronized V9 application root. The original `source/` directory remains an immutable historical baseline.
+3. From `RELEASES/v9-20261205-14/`, run:
 
 ```bash
 npm install --no-save fake-indexeddb@6
@@ -16,7 +16,7 @@ npm run validate
 
 ## Deploy
 
-The deployment workflow is `.github/workflows/pages.yml` at the repository root. It uploads `RELEASES/v9-20261205-13/` as the Pages artifact, so the deployed site root is the latest V9 application root (not the repository's archive/documentation root).
+The deployment workflow is `.github/workflows/pages.yml` at the repository root. It uploads `RELEASES/v9-20261205-14/` as the Pages artifact, so the deployed site root is the latest V9 application root (not the repository's archive/documentation root).
 
 Enable GitHub Pages with **GitHub Actions** as the build source. Then use Actions → Deploy Vegas Backup to publish this repository independently.
 
