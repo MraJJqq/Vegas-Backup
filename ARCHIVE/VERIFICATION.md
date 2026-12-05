@@ -1,20 +1,20 @@
 # Independent backup verification
 
-## Source baseline
+## Preserved source baseline
+- The original `source/` tree remains unchanged as the historical baseline.
+- The complete source and release snapshots are checked by `ARCHIVE/FILE-MANIFEST.txt`.
 
-- Upstream V9 commit: `bb78e616ba31afa5301b89e76fd65dc82b4bce8b`
-- Upstream V9 tracked files: 66
-- Preserved Vegas-Backup-only files: 3
-- Complete source and preserved-file manifest: `ARCHIVE/FILE-MANIFEST.txt`
+## Latest synchronized release
+- Upstream V9 commit: `af60aaf3a838b6ed279f378987df20be5b4ac392`
+- Release snapshot: `RELEASES/v9-20261205-14/`
+- Application version: `v9-20261205-14`
 
 ## Required independent checks
-
-1. `python3 tools/verify_backup_manifest.py` — compare every tracked source/backup-only file with its recorded Git blob SHA.
-2. `npm test` from `source/` — run the complete application test suite in this repository.
-3. `npm run validate` from `source/` — validate local HTML/CSS/JS imports and runtime contracts.
+1. `python3 tools/verify_backup_manifest.py` — verify recorded Git blob SHAs.
+2. Run `npm test` and `npm run validate` from `source/` to preserve the historical baseline's checks.
+3. Run `npm test` and `npm run validate` from `RELEASES/v9-20261205-14/` to validate the latest synchronized release.
 4. Root-level GitHub Actions CI must pass.
-5. Root-level Pages workflow must publish the `source/` directory successfully.
+5. The root Pages workflow deploys `RELEASES/v9-20261205-14/`.
 
 ## Scope and limits
-
-Passing source checks and Pages deployment establishes that this repository can independently restore, test, validate and publish the V9 web application. It does not by itself prove long-duration live exchange availability or physical-device interaction behavior; those still require runtime and device testing.
+Passing source checks and Pages deployment establishes that this repository can independently restore, test, validate and publish the synchronized V9 web application. It does not prove physical-device cache state or long-duration live exchange availability; those still require runtime and device testing.
