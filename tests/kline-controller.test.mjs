@@ -303,6 +303,28 @@ test("preserves version-2 Gate history boundary proof during routine REST update
   }
 });
 
+test("rejects version-2 history boundary proofs with empty or reversed probe windows", () => {
+  const key = "gate-usdt:SIM_PROOF_WINDOW_USDT:1H", oldest = 10 * hour, now = Date.now();
+  const valid = {
+    id: key, historyBoundaryReached: true, historyBoundaryStatus: "gate-api-empty-multi-window-confirmed",
+    candleCount: 2, oldestTimestamp: oldest, newestTimestamp: oldest + hour,
+    historyBoundaryProof: {
+      version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+      method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000,
+      verifiedAt: now, confirmationRounds: 2, emptyWindows: 2,
+      probeWindows: [{ from: oldest - 7200, to: oldest - 1 }, { from: oldest - 14400, to: oldest - 7201 }]
+    }
+  };
+  const rows = [candle(oldest), candle(oldest + hour)];
+  assert.equal(isHistoryCacheConsistent(valid, rows, "1H"), true);
+  const reversedFirst = { ...valid, historyBoundaryProof: { ...valid.historyBoundaryProof,
+    probeWindows: [{ from: oldest, to: oldest - 1 }, valid.historyBoundaryProof.probeWindows[1]] } };
+  assert.equal(isHistoryCacheConsistent(reversedFirst, rows, "1H"), false);
+  const reversedSecond = { ...valid, historyBoundaryProof: { ...valid.historyBoundaryProof,
+    probeWindows: [valid.historyBoundaryProof.probeWindows[0], { from: oldest - 7200, to: oldest - 7201 }] } };
+  assert.equal(isHistoryCacheConsistent(reversedSecond, rows, "1H"), false);
+});
+
 test("persisted history verification compares every candle OHLCV value", () => {
   const rows = [candle(hour, 100), candle(2 * hour, 110), candle(3 * hour, 120)];
   assert.equal(areCandleSeriesEqual(rows, rows.map(row => ({ ...row })), "1H"), true);
