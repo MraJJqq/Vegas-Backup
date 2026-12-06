@@ -196,14 +196,13 @@ async function ensureEmaSeries(key,rows,db){
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
   const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),rowsByTime=new Map(rows.map(row=>[row.t,row]));
-  let cursorDone=false,finished=false,result=null;
+  let finished=false,result=null;
   const fail=error=>{if(finished)return;finished=true;try{tx.abort()}catch(_){}reject(error||new Error("EMA cache transaction failed"))};
-  const cursorReq=store.index("series").openCursor(IDBKeyRange.only(key));
-  cursorReq.onsuccess=()=>{
-   const cursor=cursorReq.result;
-   if(cursor){const row=cursor.value,source=rowsByTime.get(row.t);if(!source||row.id!==key+"|"+row.t||row.series!==key||row.sourceClose!==source.c)cursor.delete();cursor.continue();return}
-   if(cursorDone||finished)return;
-   cursorDone=true;
+  // A full rebuild replaces the complete series, including orphan rows with valid timestamps.
+  const existingKeysReq=store.index("series").getAllKeys(key);
+  existingKeysReq.onsuccess=()=>{
+   if(finished)return;
+   for(const id of existingKeysReq.result||[])store.delete(id);
    const values=calculateEmaRows(rows,tf),periods=EMA_PERIODS;result=Object.fromEntries(periods.map(period=>[String(period),[]]));
    for(let i=0;i<rows.length;i++){
     const record={id:key+"|"+rows[i].t,series:key,t:rows[i].t,sourceClose:rows[i].c};
@@ -212,7 +211,7 @@ async function ensureEmaSeries(key,rows,db){
    }
    metaStore.put({id:"ema|"+key,version:EMA_VERSION,valid:true,candleCount:rows.length,oldestTimestamp:rows[0].t,newestTimestamp:rows[rows.length-1].t,newestClose:rows[rows.length-1].c,sourceSignature:emaSourceSignature(rows),periods,updatedAt:Date.now()});
   };
-  cursorReq.onerror=()=>fail(tx.error);
+  existingKeysReq.onerror=()=>fail(existingKeysReq.error||tx.error);
   tx.oncomplete=()=>{if(!finished){finished=true;resolve(result||false)}};
   tx.onerror=tx.onabort=()=>fail(tx.error);
  });

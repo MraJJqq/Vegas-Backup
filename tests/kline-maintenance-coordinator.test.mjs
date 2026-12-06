@@ -99,3 +99,20 @@ test("EMA ignores the unfinished candle close and carries the last confirmed val
     assert.equal(a[14],b[14]);
   }
 });
+
+test("suspend clears a queued follow-up so resume does not replay stale work",async()=>{
+  const gate=deferred();
+  let refreshCalls=0;
+  const controller={refreshAll(){refreshCalls++;return gate.promise},suspend(){},resume(){},destroy(){}};
+  const backfill={requestFullScan(){return Promise.resolve()},suspend(){},resume(){},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
+  const first=coordinator.run("open");
+  coordinator.run("scheduled");
+  coordinator.suspend();
+  assert.equal(coordinator.state.pendingRun,false);
+  gate.resolve();
+  await first;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(refreshCalls,1);
+  coordinator.destroy();
+});
