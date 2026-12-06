@@ -1,15 +1,5 @@
-const localQueues=new Map();
+import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-1";
 
-export async function withKlineSeriesLock(key,work){
- const lockName="vegas-v9-kline:"+String(key);
- const locks=globalThis.navigator?.locks;
- if(locks?.request)return locks.request(lockName,{mode:"exclusive"},work);
- const previous=localQueues.get(lockName)||Promise.resolve();
- let release;
- const gate=new Promise(resolve=>{release=resolve});
- const tail=previous.catch(()=>{}).then(()=>gate);
- localQueues.set(lockName,tail);
- await previous.catch(()=>{});
- try{return await work()}
- finally{release();if(localQueues.get(lockName)===tail)localQueues.delete(lockName)}
+export async function withKlineSeriesLock(key, work, options = {}) {
+  return withKlineNamedLock("vegas-v9-kline:" + String(key), work, options);
 }
