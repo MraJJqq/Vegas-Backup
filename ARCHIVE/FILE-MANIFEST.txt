@@ -262,7 +262,7 @@ b34a4f2b322c7cb2b620a4fe9fb75d56ab856592  source/kline/gate-kline-controller.js 
 0af448b60150caa69c95124984733cf4f039680c  source/modules/drawing-tools/v9-drawing-tools.js  (17587 bytes)
 1ab93849cfebdd11eb4f957402e9a19e881f6450  source/modules/kline-rotation-pause.js  (1887 bytes)
 af7689c7a0239245ccc0ad24d805dad70c0da7b7  source/modules/logo/logo.css  (2087 bytes)
-7cc28ee9f6ce67dc9cfb1e783f852e15a8589b11  source/modules/logo/logo.html  (665 bytes)
+1a476945e3a6a9caa4ca34610ddcb498c46c42b7  source/modules/logo/logo.html  (664 bytes)
 a4c1fe60b90cc3eb580a45b32913a1c8fd17ed29  source/modules/logo/logo.js  (3919 bytes)
 21e24aaebfaa44c1d93ff5ea66076ffc5e394f19  source/modules/shared/config.js  (335 bytes)
 8cccede1d49b38050ba6ee42cf0678f1cf09e1ec  source/modules/shared/instrument-catalog.js  (1403 bytes)
