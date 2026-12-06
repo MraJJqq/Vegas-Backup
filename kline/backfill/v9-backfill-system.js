@@ -1,7 +1,7 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-12";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-13";
 import { withKlineSeriesLock } from "../series-coordinator.js";
-import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-6";
+import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -186,17 +186,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
-  async function runTask(task,backDB,marketDB,inventory=null){
+  async function runTask(task,backDB,marketDB){
   const {symbol,contract,timeframe:tf,key}=task;let forceFullHistoryAudit=false;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
   await withKlineSeriesLock(key,async()=>{
-   const seeded=inventory?.get?.(key);
-   if(!staged.length&&seeded?.cacheMode==="indexeddb"&&Array.isArray(seeded.rawRows)){
-    rawRows=seeded.rawRows.slice();rows=normalize(seeded.candles||[],tf);meta=seeded.meta||seeded;
-   }else{
-    rawRows=await readAll(marketDB,ROWS,"series",key);
-    rows=normalize(rawRows.map(({id,series,...r})=>r),tf);
-    meta=await readOne(marketDB,META,key)||{};
-   }
+   rawRows=await readAll(marketDB,ROWS,"series",key);
+   rows=normalize(rawRows.map(({id,series,...r})=>r),tf);
+   meta=await readOne(marketDB,META,key)||{};
    const rowKeyMismatch=rawRows.some(row=>row?.id!==key+"|"+Number(row?.t)||row?.series!==key);
    const structuralMismatch=meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||rowKeyMismatch||findCandleGaps(rows,tf).length>0;
    const invalidRawRows=rawRows.filter(row=>!isValidCandle(row,tf)||row?.id!==key+"|"+Number(row?.t)||row?.series!==key);
@@ -341,13 +336,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
- async function runTaskWithSeriesLease(task,backDB,marketDB,inventory=null){
+ async function runTaskWithSeriesLease(task,backDB,marketDB){
   const seriesOwner=owner+"|"+task.key;
   while(canWork()){
    const acquired=await acquireLease(backDB,seriesOwner,task.key);
    if(acquired){
     const timer=setInterval(()=>{void renewLease(backDB,seriesOwner,task.key).then(ok=>{if(!ok){leaseLost=true;abort?.abort("series-lease-lost");emit({status:"backfill-series-lease-lost",key:task.key})}}).catch(error=>{leaseLost=true;abort?.abort("series-lease-error");emit({status:"backfill-series-lease-error",key:task.key,error:String(error?.message||error)})})},25000);
-    try{return await runTask(task,backDB,marketDB,inventory)}
+    try{return await runTask(task,backDB,marketDB)}
     finally{clearInterval(timer);try{await releaseLease(backDB,seriesOwner,task.key)}catch(_){}}
    }
    await new Promise(resolve=>setTimeout(resolve,200));
@@ -355,7 +350,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   return {interrupted:true};
  }
 
- async function start(reason="scheduled",inventory=null){
+ async function start(reason="scheduled"){
   if(!canSchedule()||running)return runPromise;
   
   paused=false;leaseLost=false;running=true;abort=new AbortController();
@@ -377,7 +372,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       // Retry timestamps pace automatic retries, but never suppress an explicit/open full scan.
       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
       try{
-       const result=await runTaskWithSeriesLease(task,backDB,marketDB,inventory);
+       const result=await runTaskWithSeriesLease(task,backDB,marketDB);
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
        if(result?.boundaryPending){
         const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
@@ -425,7 +420,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",inventory=null){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch")rerunRequested=true;return runPromise}return start(reason,inventory)}
+ function requestFullScan(reason="scheduled"){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch")rerunRequested=true;return runPromise}return start(reason)}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
@@ -434,7 +429,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }finally{db.close()}
  }
  function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
- function resume(){if(stopped||isHidden())return Promise.resolve(false);paused=false;if(running)return runPromise?.finally(()=>{if(canSchedule())return start()})??Promise.resolve(false);return start()}
+ function resume(){if(stopped||isHidden())return Promise.resolve(false);paused=false;if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);return start("resume")}
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
  return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }

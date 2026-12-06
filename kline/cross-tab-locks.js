@@ -101,6 +101,8 @@ export async function withKlineNamedLock(name, work, { signal, failClosed = fals
   if (typeof indexedDB !== "undefined") {
     try { return await runWithIndexedDBLease(lockName, work, signal); }
     catch (error) { if (!(error instanceof CoordinationUnavailableError) || failClosed) throw error; }
+  } else if (failClosed) {
+    throw new CoordinationUnavailableError(new Error("No cross-tab lock provider is available"));
   }
 
   const previous = localQueues.get(lockName) || Promise.resolve();

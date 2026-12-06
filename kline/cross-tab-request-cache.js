@@ -1,103 +1,160 @@
-import { withKlineNamedLock } from "./cross-tab-locks.js";
+import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3";
 
-const DB_NAME = "vegas-v9-gate-response-cache";
-const DB_VERSION = 1;
-const STORE = "responses";
-const RESPONSE_TTL_MS = 50;
-const memoryResponses = new Map();
-
-function hashKey(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
-  return (hash >>> 0).toString(36);
-}
-
-function openDB() {
-  if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB unavailable"));
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: "id" });
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    request.onerror = () => reject(request.error || new Error("Gate response cache open failed"));
-    request.onblocked = () => reject(new Error("Gate response cache upgrade blocked"));
-  });
-}
-
-async function readCached(id, key) {
-  const db = await openDB();
-  try {
-    return await new Promise((resolve, reject) => {
-      let tx;
-      try { tx = db.transaction([STORE], "readonly"); }
-      catch (error) { reject(error); return; }
-      const request = tx.objectStore(STORE).get(id);
-      request.onsuccess = () => {
-        const record = request.result;
-        resolve(record && record.key === key && record.expiresAt > Date.now() ? record.value : null);
-      };
-      request.onerror = () => reject(request.error || tx.error || new Error("Gate response cache read failed"));
-      tx.onabort = () => reject(tx.error || new Error("Gate response cache read aborted"));
-    });
-  } finally {
-    db.close();
+const CHANNEL_NAME = "vegas-v9-gate-inflight";
+const localActive = new Map();
+const pendingJoiners = new Map();
+const waiters = new Map();
+let channel = null;
+try {
+  if (typeof window !== "undefined" && typeof BroadcastChannel === "function") {
+    channel = new BroadcastChannel(CHANNEL_NAME);
   }
+} catch (_) {
+  channel = null;
 }
-
-async function writeCached(id, key, value) {
-  const db = await openDB();
-  try {
-    await new Promise((resolve, reject) => {
-      let tx;
-      try { tx = db.transaction([STORE], "readwrite"); }
-      catch (error) { reject(error); return; }
-      const store = tx.objectStore(STORE);
-      store.put({ id, key, value, expiresAt: Date.now() + RESPONSE_TTL_MS });
-      const cursor = store.openCursor();
-      cursor.onsuccess = () => {
-        const item = cursor.result;
-        if (!item) return;
-        if (item.value.expiresAt <= Date.now()) item.delete();
-        item.continue();
-      };
-      tx.oncomplete = resolve;
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error("Gate response cache write failed"));
-    });
-  } finally {
-    db.close();
+channel?.addEventListener("message", event => {
+  const message = event.data;
+  if (!message || typeof message !== "object") return;
+  if (message.type === "join") {
+    const active = localActive.get(message.key);
+    if (active) {
+      active.waiters.add(message.requestId);
+      channel.postMessage({ type: "started", key: message.key, requestId: message.requestId });
+    } else {
+      let pending = pendingJoiners.get(message.key);
+      if (!pending) pendingJoiners.set(message.key, pending = new Set());
+      pending.add(message.requestId);
+    }
+    return;
   }
+  if (message.type === "leave") {
+    pendingJoiners.get(message.key)?.delete(message.requestId);
+    localActive.get(message.key)?.waiters.delete(message.requestId);
+    return;
+  }
+  const waiter = waiters.get(message.requestId);
+  if (!waiter || waiter.key !== message.key) return;
+  if (message.type === "started") {
+    waiter.joined = true;
+    waiter.abortLock();
+  } else if (message.type === "result") {
+    waiter.resolve(message.value);
+  } else if (message.type === "error") {
+    const error = new Error(message.error || "Cross-tab Gate request failed");
+    error.retryable = true;
+    waiter.reject(error);
+  }
+});
+
+const makeId = () => globalThis.crypto?.randomUUID?.()
+  || ("v9-gate-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+
+function abortError(signal) {
+  const error = new Error(String(signal?.reason || "Gate request aborted"));
+  error.name = "AbortError";
+  return error;
 }
 
 /**
- * Coalesces identical Gate REST reads across same-origin tabs.
- * The lock protects the cache-check/fetch/write sequence; only successful
- * responses are cached, and the short TTL bounds market-data staleness.
+ * Same-tab requests are coalesced by the scheduler. Across tabs, BroadcastChannel
+ * shares only a currently-running request result with its joined callers. Completed
+ * results are never retained, so a later independent request always reaches Gate.
  */
-export async function withCrossTabRequestCache(key, work, signal) {
-  const id = hashKey(String(key));
-  return withKlineNamedLock("vegas-v9-gate-request-" + id, async lockSignal => {
-    if (lockSignal?.aborted) throw Object.assign(new Error("Gate request aborted"), { name: "AbortError" });
-    const memory = memoryResponses.get(String(key));
-    if (memory && memory.expiresAt > Date.now()) return memory.value;
-    if (memory) memoryResponses.delete(String(key));
+export async function withCrossTabRequestCache(key, work, signal, recoveryAttempt = 0) {
+  if (signal?.aborted) throw abortError(signal);
+  const requestKey = String(key);
+  const lockName = "vegas-v9-gate-request-" + requestKey;
+
+  if (!channel) {
+    return withKlineNamedLock(lockName, () => work(signal), { signal });
+  }
+
+  const requestId = makeId();
+  const lockController = new AbortController();
+  let resolveResult, rejectResult, timeout;
+  const resultPromise = new Promise((resolve, reject) => {
+    resolveResult = resolve;
+    rejectResult = reject;
+  });
+  resultPromise.catch(() => {});
+  const waiter = {
+    key: requestKey,
+    joined: false,
+    abortLock: () => lockController.abort("another-tab-owns-inflight-request"),
+    resolve: resolveResult,
+    reject: rejectResult
+  };
+  waiters.set(requestId, waiter);
+  const abort = () => {
+    lockController.abort(signal?.reason || "aborted");
+    if (waiter.joined) rejectResult(abortError(signal));
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  channel.postMessage({ type: "join", key: requestKey, requestId });
+
+  try {
+    const ownWork = withKlineNamedLock(lockName, async lockSignal => {
+      if (waiter.joined) throw Object.assign(new Error("Joined another tab's request"), { name: "AbortError" });
+      const active = { waiters: pendingJoiners.get(requestKey) || new Set() };
+      pendingJoiners.delete(requestKey);
+      localActive.set(requestKey, active);
+      for (const target of active.waiters) {
+        channel.postMessage({ type: "started", key: requestKey, requestId: target });
+      }
+      const requestController = new AbortController();
+      const abortFromCaller = () => requestController.abort(signal?.reason || "aborted");
+      const abortFromLock = () => requestController.abort(lockSignal?.reason || "cross-tab-lock-lost");
+      signal?.addEventListener("abort", abortFromCaller, { once: true });
+      lockSignal?.addEventListener("abort", abortFromLock, { once: true });
+      if (signal?.aborted) abortFromCaller();
+      if (lockSignal?.aborted) abortFromLock();
+      try {
+        const value = await work(requestController.signal);
+        for (const target of active.waiters) {
+          channel.postMessage({ type: "result", key: requestKey, requestId: target, value });
+        }
+        return value;
+      } catch (error) {
+        for (const target of active.waiters) {
+          channel.postMessage({ type: "error", key: requestKey, requestId: target, error: error?.message || String(error) });
+        }
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", abortFromCaller);
+        lockSignal?.removeEventListener("abort", abortFromLock);
+        if (localActive.get(requestKey) === active) localActive.delete(requestKey);
+      }
+    }, { signal: lockController.signal, failClosed: true });
+
     try {
-      const cached = await readCached(id, String(key));
-      if (cached !== null) { memoryResponses.set(String(key), { value: cached, expiresAt: Date.now() + RESPONSE_TTL_MS }); return cached; }
-    } catch (_) {
-      // Cache availability must not disable the existing REST request path.
+      return await ownWork;
+    } catch (error) {
+      if (signal?.aborted) throw abortError(signal);
+      if (waiter.joined) {
+        // If the owner tab disappears mid-request, retry after a bounded wait.
+        try {
+          return await Promise.race([
+            resultPromise,
+            new Promise((_, reject) => { timeout = setTimeout(() => reject(Object.assign(new Error("Cross-tab request owner timed out"), { retryable: true })), 30000); })
+          ]);
+        } catch (waitError) {
+          if (waitError?.message === "Cross-tab request owner timed out" && recoveryAttempt < 2 && !signal?.aborted) {
+            return withCrossTabRequestCache(requestKey, work, signal, recoveryAttempt + 1);
+          }
+          throw waitError;
+        }
+      }
+      if (error?.name === "CoordinationUnavailableError") return work(signal);
+      if (error?.name === "AbortError" && lockController.signal.aborted) {
+        if (waiter.joined) return resultPromise;
+        throw abortError(signal);
+      }
+      throw error;
     }
-    const value = await work(lockSignal);
-    memoryResponses.set(String(key), { value, expiresAt: Date.now() + RESPONSE_TTL_MS });
-    if (memoryResponses.size > 256) {
-      for (const [cacheKey, record] of memoryResponses) if (record.expiresAt <= Date.now()) memoryResponses.delete(cacheKey);
-      while (memoryResponses.size > 256) memoryResponses.delete(memoryResponses.keys().next().value);
-    }
-    try { await writeCached(id, String(key), value); } catch (_) {}
-    return value;
-  }, { signal });
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
+    channel.postMessage({ type: "leave", key: requestKey, requestId });
+    waiters.delete(requestId);
+  }
 }

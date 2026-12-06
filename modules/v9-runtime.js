@@ -3,9 +3,9 @@ import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261205-2";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261206-12";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261206-13";
-import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-6";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261206-13";
+import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261206-17";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-10";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261205-2";
 
 const lifecycle=createLifecycleScope();
