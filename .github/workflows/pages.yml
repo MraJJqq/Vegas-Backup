@@ -18,7 +18,7 @@ jobs:
           enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: RELEASES/v9-20261205-14
+          path: RELEASES/v9-20261206-1
   deploy:
     environment:
       name: github-pages
