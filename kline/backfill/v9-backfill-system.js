@@ -1,4 +1,4 @@
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-7";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-8";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
 

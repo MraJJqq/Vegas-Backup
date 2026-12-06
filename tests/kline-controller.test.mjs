@@ -267,6 +267,42 @@ test("invalidates a completed-history marker when persisted candle count or boun
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
 });
 
+test("preserves version-2 Gate history boundary proof during routine REST updates", async () => {
+  const contract = "SIM_V2_BOUNDARY_PRESERVE_USDT", key = "gate-usdt:" + contract + ":1H";
+  const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
+  const now = Date.now(), oldest = rows[0].t, oldFetch = globalThis.fetch;
+  const proof = {
+    version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+    method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000,
+    verifiedAt: now, confirmationRounds: 2,
+    probeWindows: [{ from: oldest - 7200, to: oldest - 1 }, { from: oldest - 14400, to: oldest - 7201 }],
+    emptyWindows: 2
+  };
+  const db = await openTestDB(), tx = db.transaction(["candleRows", "seriesMeta"], "readwrite");
+  for (const row of rows) tx.objectStore("candleRows").put({ id: key + "|" + row.t, series: key, ...row });
+  tx.objectStore("seriesMeta").put({
+    id: key, source: "Gate USDT perpetual", schemaVersion: 3, cacheMode: "indexeddb",
+    historyBoundaryReached: true, historyComplete: true, historyBoundaryStatus: proof.method,
+    historyBoundaryProof: proof, latestGapStatus: "clear", candleCount: rows.length,
+    oldestTimestamp: oldest, newestTimestamp: rows.at(-1).t
+  });
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
+  db.close();
+  globalThis.fetch = async () => response(rows);
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    await wait(controller.select("SIM_V2_BOUNDARY_PRESERVE", contract, "1H"));
+    const meta = await readStore("seriesMeta", key);
+    assert.equal(meta.historyBoundaryReached, true, "routine K-line refresh must retain the verified v2 history boundary");
+    assert.equal(meta.historyBoundaryStatus, proof.method);
+    assert.deepEqual(meta.historyBoundaryProof, proof);
+    assert.equal(meta.historyComplete, true, "latest verification must preserve completed full-history status");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("persisted history verification compares every candle OHLCV value", () => {
   const rows = [candle(hour, 100), candle(2 * hour, 110), candle(3 * hour, 120)];
   assert.equal(areCandleSeriesEqual(rows, rows.map(row => ({ ...row })), "1H"), true);
