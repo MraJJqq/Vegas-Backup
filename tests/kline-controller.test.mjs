@@ -722,6 +722,8 @@ test("repairs the EMA cache after a full load and incrementally advances it by o
     await wait(repaired);
     const firstMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(firstMeta.candleCount, 700);
+    assert.ok(firstMeta.closedSourceSignature, "EMA metadata must fingerprint only confirmed candles");
+    assert.deepEqual(firstMeta.newestCandleSnapshot, {t:initial.at(-1).t,o:initial.at(-1).o,h:initial.at(-1).h,l:initial.at(-1).l,c:initial.at(-1).c,v:initial.at(-1).v});
     const db = await openTestDB();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(["seriesMeta","emaRows"], "readwrite");
