@@ -1,3 +1,4 @@
+import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-1";
 const DEFAULT_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 15000;
 const MAX_ATTEMPTS = 5;
@@ -44,14 +45,8 @@ function retryDelay(error, attempt) {
 }
 
 function withCrossTabSlot(work, seriesKey, signal) {
-  const locks = globalThis.navigator?.locks;
-  const withSlot = () => {
-    if (!locks?.request) return work();
-    const slot = slotCursor++ % concurrency;
-    return locks.request("vegas-v9-gate-rest-slot-" + slot, { mode: "exclusive", signal }, work);
-  };
-  if (!locks?.request || !seriesKey) return withSlot();
-  return locks.request("vegas-v9-gate-series-" + encodeURIComponent(String(seriesKey)), { mode: "exclusive", signal }, withSlot);
+  const slot = slotCursor++ % concurrency;
+  return withKlineNamedLock("vegas-v9-gate-rest-slot-" + slot, work, { signal });
 }
 
 function pump() {
