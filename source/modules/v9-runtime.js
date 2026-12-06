@@ -2,10 +2,11 @@ import { createLifecycleScope } from "./shared/lifecycle.js";
 import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
-import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261203-19";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261203-19";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-local-kline-20261203-19";
-import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261203-19";
+import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261205-2";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261206-5";
+import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261206-9";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-4";
+import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261205-2";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -78,11 +79,13 @@ lifecycle.listen(document,"keydown",event=>{
  event.preventDefault();
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,enableHistoryBackfill:false,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed")console.warn("[VEGAS V9 data]",s);}});
-const backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s);}});
+let backfill=null,maintenance=null;
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,enableHistoryBackfill:false,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="ema-cache-write-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch"):backfill?.requestFullScan("integrity-mismatch"));}});
+backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s);}});
+maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
-function selectSymbol(symbol,patrolOnOpen=false){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return false;}drawingTools.setSymbol(symbol);void controller.select(symbol,contract,timeframe,patrolOnOpen);return true;}
+function selectSymbol(symbol,patrolOnOpen=false){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return controller.select(symbol,contract,timeframe,patrolOnOpen);}
 function clearRotationTimers(){if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}if(transitionTimer!==null){clearTimeout(transitionTimer);transitionTimer=null;}}
 function desiredTarget(){return queuedTarget||activeTarget||{symbolIndex:logoIndex,timeframe};}
 function beginTransition(target){
@@ -180,11 +183,12 @@ async function refreshCardQuotes(){
  }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V9 Gate card quotes]",error);}
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
-function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void controller.refresh();},300000);}
+function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}
+function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();runKlineMaintenance();},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
-function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();backfill.suspend();}
-function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();backfill.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
-function teardown(){if(destroyed)return;destroyed=true;diagnosticsButton?.remove();drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();backfill.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
+function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();maintenance.suspend();}
+function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");void maintenance.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
+function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();maintenance.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
@@ -208,31 +212,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-selectSymbol(sessionQueue[logoIndex].symbol,true);void backfill.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
-let diagnosticsButton=null;
-if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){
- diagnosticsButton=document.createElement("button");
- diagnosticsButton.type="button";
- diagnosticsButton.textContent="导出K线诊断";
- diagnosticsButton.setAttribute("aria-label","导出本地K线缓存诊断");
- diagnosticsButton.style.cssText="position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 12px);z-index:9999;padding:10px 14px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:#17212b;color:#fff;font:14px sans-serif;opacity:.94";
- diagnosticsButton.addEventListener("click",async()=>{
-  if(diagnosticsButton.disabled)return;
-  diagnosticsButton.disabled=true;diagnosticsButton.textContent="正在读取缓存…";
-  try{
-   const report={market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()};
-   const blob=new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
-   const url=URL.createObjectURL(blob),link=document.createElement("a");
-   link.href=url;link.download="V9-Kline-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".json";
-   document.body.appendChild(link);link.click();link.remove();
-   setTimeout(()=>URL.revokeObjectURL(url),30000);
-   diagnosticsButton.textContent="诊断已导出";
-  }catch(error){
-   diagnosticsButton.textContent="导出失败";
-   console.error("[VEGAS V9 diagnostics]",error);
-  }finally{diagnosticsButton.disabled=false;}
- });
- app.appendChild(diagnosticsButton);
-}
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
