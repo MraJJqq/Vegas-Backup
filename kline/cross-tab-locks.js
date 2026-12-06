@@ -94,13 +94,13 @@ const runWithIndexedDBLease = createLeaseLockRunner({
   releaseLease: (id, owner) => transactLease(id, owner, 0, true)
 });
 
-export async function withKlineNamedLock(name, work, { signal } = {}) {
+export async function withKlineNamedLock(name, work, { signal, failClosed = false } = {}) {
   const lockName = String(name);
   const locks = globalThis.navigator?.locks;
   if (locks?.request) return locks.request(lockName, { mode: "exclusive", signal }, () => work(signal));
   if (typeof indexedDB !== "undefined") {
     try { return await runWithIndexedDBLease(lockName, work, signal); }
-    catch (error) { if (!(error instanceof CoordinationUnavailableError)) throw error; }
+    catch (error) { if (!(error instanceof CoordinationUnavailableError) || failClosed) throw error; }
   }
 
   const previous = localQueues.get(lockName) || Promise.resolve();
