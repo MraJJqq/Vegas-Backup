@@ -1,5 +1,5 @@
-import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2";
-import { withCrossTabRequestCache } from "./cross-tab-request-cache.js?v=v9-gate-response-cache-20261206-1";
+import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3";
+import { withCrossTabRequestCache } from "./cross-tab-request-cache.js?v=v9-gate-inflight-20261206-8";
 const DEFAULT_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 15000;
 const MAX_ATTEMPTS = 5;
@@ -165,8 +165,7 @@ export function requestGateJSON(url, {
     }
     return subscribe(existing, signal);
   }
-  const nativeFetch = typeof fetchImpl === "function" && /\[native code\]/.test(Function.prototype.toString.call(fetchImpl));
-  if (dedupeKey && !_crossTabManaged && nativeFetch) {
+  if (dedupeKey && !_crossTabManaged) {
     const outerExisting = crossTabRequests.get(dedupeKey);
     if (outerExisting?.controller.signal.aborted) crossTabRequests.delete(dedupeKey);
     if (outerExisting && !outerExisting.controller.signal.aborted) {
