@@ -1,0 +1,409 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import "fake-indexeddb/auto";
+import { createV9BackfillSystem, isVerifiedHistoryBoundary } from "../kline/backfill/v9-backfill-system.js";
+import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
+
+const hour = 3600;
+test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
+ const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=14400;
+ const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
+ const meta={historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof};
+ assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest)],tf),true);
+ assert.equal(isVerifiedHistoryBoundary(meta,"gate-usdt:OTHER_USDT:4H",[candle(oldest)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest+3600)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,emptyWindows:1}},key,[candle(oldest)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,timeframe:"1H"}},key,[candle(oldest)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
+});
+const candle = (t, close=101) => [t, 5, close, close+2, close-2, close-1];
+const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
+async function openMarketDB(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open("vegas-v9-market-cache",3);
+  req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains("candleRows")){const s=db.createObjectStore("candleRows",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("seriesMeta"))db.createObjectStore("seriesMeta",{keyPath:"id"});if(!db.objectStoreNames.contains("emaRows")){const s=db.createObjectStore("emaRows",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("candles"))db.createObjectStore("candles",{keyPath:"id"})};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+}
+async function openBackfillDB(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open("vegas-v9-backfill",2);
+  req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains("tasks"))db.createObjectStore("tasks",{keyPath:"id"});if(!db.objectStoreNames.contains("staging")){const s=db.createObjectStore("staging",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("locks"))db.createObjectStore("locks",{keyPath:"id"})};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+}
+async function clearMarketSeries(db,keys){
+ const tx=db.transaction(["candleRows","seriesMeta"],"readwrite"),store=tx.objectStore("candleRows");
+ for(const key of keys){
+  const req=store.index("series").getAll(key);
+  req.onsuccess=()=>{for(const row of req.result||[])store.delete(row.id)};
+  tx.objectStore("seriesMeta").delete(key);
+ }
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
+}
+async function seedIncompleteOneHourWithCompletedTwoHour(){
+ const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("2H",now),contract="SIM_USDT";
+ const hourlyKey="gate-usdt:"+contract+":1H",key="gate-usdt:"+contract+":2H";
+ await clearMarketSeries(market,[hourlyKey,key]);
+ const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite");
+ marketTx.objectStore("candleRows").put({id:key+"|"+t,series:key,...{t,o:101,h:103,l:99,c:102,v:5}});
+ marketTx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,candleCount:1,oldestTimestamp:t,newestTimestamp:t,requestStatus:"history-complete-verified"});
+ marketTx.objectStore("seriesMeta").put({id:hourlyKey,historyComplete:false,historyBoundaryReached:false,candleCount:0,oldestTimestamp:null,newestTimestamp:null,requestStatus:"history-gap-pending"});
+ await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
+ const backTx=back.transaction(["tasks"],"readwrite"),store=backTx.objectStore("tasks");
+ for(const tf of ["1H","2H","4H","8H","D"]){
+  const id="gate-usdt:"+contract+":"+tf;
+  store.put({id,key:id,symbol:"SIM",contract,timeframe:tf,status:tf==="2H"?"completed":"failed",attempt:1,nextRetryAt:Date.now()+60000,historyCursor:null,updatedAt:Date.now()});
+ }
+ await new Promise((resolve,reject)=>{backTx.oncomplete=resolve;backTx.onerror=backTx.onabort=()=>reject(backTx.error)});
+ market.close();back.close();return {twoHourKey:key};
+}
+async function seed(){
+ const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
+ const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,closed2H=partial2H-2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
+ tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
+ tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
+  tx.objectStore("candleRows").put({id:partial2HKey+"|"+closed2H,series:partial2HKey,t:closed2H,o:900,h:905,l:895,c:902,v:50,_wsReceivedAt:Date.now()+60000});
+ tx.objectStore("emaRows").put({id:"sentinel",series:"sentinel",t:1,e12:777});
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
+ db.close();return {key,t,partial2HKey,partial2H,closed2H};
+}
+async function readOne(store,key){
+ const db=await openMarketDB();return new Promise((resolve,reject)=>{const tx=db.transaction([store],"readonly"),req=tx.objectStore(store).get(key);req.onsuccess=()=>{const value=req.result||null;db.close();resolve(value)};req.onerror=()=>{db.close();reject(req.error)}});
+}
+
+
+test("backfill exposes only the independent historical lifecycle", () => {
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ assert.equal(typeof system.start,"function");
+ assert.equal(typeof system.suspend,"function");
+ assert.equal(typeof system.resume,"function");
+ assert.equal(system.reconcileLatest,undefined,"the backfill engine must not expose a second latest-candle sweep");
+ system.destroy();
+});
+
+test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
+ const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
+ const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
+ let historical4hPageSent=false;
+ const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  if(url.searchParams.has("from")){
+   const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+   if(interval==="4h"&&!historical4hPageSent){historical4hPageSent=true;return response([candle(Math.floor(to/(4*hour))*4*hour)])}
+   if(from<currentHour-100*hour)return response([]);
+   if(interval==="1h"){const rows=[];for(let t=from;t<=to;t+=hour)rows.push(candle(t));return response(rows)}
+   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,rows=[];
+   for(let t=from;t<=to;t+=step)rows.push(candle(t));
+   return response(rows);
+  }
+  if(interval==="1h")return response(hourly);
+  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
+  return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
+ };
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
+ try{
+  await system.start();
+  const result=events.find(event=>event.status==="backfill-finished");
+  assert.ok(result,JSON.stringify(events));
+  assert.equal(result.total,5);
+  assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
+  const pageProgress=events.find(event=>event.status==="backfill-series-progress"&&event.timeframe==="4H");
+  assert.ok(pageProgress&&Number.isFinite(pageProgress.historyCursor),"multi-page history must persist a per-series cursor");
+  assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
+  const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
+  assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
+  assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
+  const ema=await readOne("emaRows","sentinel");
+  assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
+  assert.ok(updated.length>=5,"completed and paged series must hand off through the controller callback");
+  assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
+  const callbacksAfterFirstRun=updated.length;
+  const verifyCallsBeforeRestart=verifyCalls;
+  await system.start();
+  assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
+  assert.equal(updated.length,callbacksAfterFirstRun,"a no-op restart must not trigger EMA refresh callbacks");
+  assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every completed series must re-verify its current EMA cache on each full scan");
+  const verifyCallsAfterRestart=verifyCalls;
+  await system.start();
+  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"unchanged full-history scans must still verify the current EMA cache without rewriting valid EMA rows");
+  const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
+  assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
+  assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
+  assert.equal(await readOne("candleRows",seeded.partial2HKey+"|"+seeded.partial2H),null,"incomplete 2H candle must not remain in market cache");
+   const corrected2H=await readOne("candleRows",seeded.partial2HKey+"|"+seeded.closed2H);
+   assert.deepEqual([corrected2H.o,corrected2H.h,corrected2H.l,corrected2H.c,corrected2H.v],[100,103,99,101,10],"source-verified 2H correction must override stale WebSocket priority metadata");
+  const report=await system.exportDiagnostics();
+  assert.equal(report.totalTasks,5);
+  assert.equal(report.statusCounts.completed,5);
+ } finally {
+  system.destroy();globalThis.fetch=oldFetch;
+ }
+});
+
+
+test("2H completed state is revoked until the 1H source is fully verified", async()=>{
+ const seeded=await seedIncompleteOneHourWithCompletedTwoHour(),events=[];
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ try{
+  await system.start();
+  const back=await openBackfillDB(),market=await openMarketDB();
+  try{
+   const task=await new Promise((resolve,reject)=>{const tx=back.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(seeded.twoHourKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+   const meta=await new Promise((resolve,reject)=>{const tx=market.transaction(["seriesMeta"],"readonly"),req=tx.objectStore("seriesMeta").get(seeded.twoHourKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+   assert.equal(task.status,"pending","2H must not remain completed while 1H source is incomplete");
+   assert.equal(meta.historyComplete,false,"2H market metadata must also be marked incomplete");
+   assert.ok(events.some(event=>event.status==="backfill-two-hour-source-check"&&event.verificationStatus==="source-incomplete"));
+  }finally{back.close();market.close()}
+ }finally{system.destroy()}
+});
+
+test("backfill does not run a competing periodic latest-candle patrol", async () => {
+ const oldFetch=globalThis.fetch,oldSetInterval=globalThis.setInterval;
+ const states=[];let fiveSecondIntervals=0;
+ globalThis.setInterval=(fn,delay,...args)=>{if(delay===5000)fiveSecondIntervals++;return oldSetInterval(fn,delay,...args)};
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+  if(interval==="1h"){const rows=[];for(let time=from;time<=to;time+=hour)rows.push(candle(time));return response(rows)}
+  return response([candle(from)]);
+ };
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:state=>states.push(state)});
+ try{
+  await system.start();
+  assert.equal(fiveSecondIntervals,0,"history backfill must not install the closed-candle polling timer");
+  assert.equal(states.some(state=>state.status==="post-close-reconciliation"),false);
+ }finally{system.destroy();globalThis.fetch=oldFetch;globalThis.setInterval=oldSetInterval}
+});
+
+test("engine startup failure is retried after IndexedDB becomes available", async()=>{
+ const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
+ const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
+ let failOnce=true,retry=null;
+ indexedDB.open=(...args)=>{if(failOnce){failOnce=false;throw new Error("temporary IndexedDB unavailable")}return originalOpen(...args)};
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay>=30000){retry=()=>fn(...args);return {unref(){}}}
+  return originalSetTimeout(fn,delay,...args);
+ };
+ try{
+  await system.start();
+  assert.ok(retry,"engine failure must schedule an automatic retry");
+  indexedDB.open=originalOpen;
+  globalThis.setTimeout=originalSetTimeout;
+  retry();
+  for(let i=0;i<50&&!events.some(s=>s.status==="backfill-finished");i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(events.some(s=>s.status==="backfill-finished"),"same engine must restart normally once IndexedDB recovers");
+ }finally{
+  indexedDB.open=originalOpen;
+  globalThis.setTimeout=originalSetTimeout;
+  system.destroy();
+ }
+});
+
+test("hidden startup waits for resume and duplicate starts do not create parallel runs", async()=>{
+ let hidden=true;const events=[];
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>hidden,onState:s=>events.push(s)});
+ try{
+  await system.start();
+  assert.equal(events.some(s=>s.status==="backfill-started"),false);
+  hidden=false;system.resume();
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(events.filter(s=>s.status==="backfill-started").length,1);
+  assert.equal(events.filter(s=>s.status==="backfill-finished").length,1);
+ }finally{system.destroy()}
+});
+
+
+test("engine retry uses increasing capped backoff across consecutive startup failures", async()=>{
+ const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
+ const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
+ const delays=[];let failCount=4;
+ indexedDB.open=(...args)=>{if(failCount>0){failCount--;throw new Error("temporary IndexedDB startup failure")}return originalOpen(...args)};
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay>=30000){delays.push({fn,delay,args});return {unref(){}}}
+  return originalSetTimeout(fn,delay,...args);
+ };
+ try{
+  for(let i=0;i<4;i++){
+   if(i===0)await system.start();
+   else{
+    const retry=delays.shift();
+    assert.ok(retry,"failed engine must have a retry timer");
+    retry.fn(...retry.args);
+    for(let n=0;n<100&&(events.filter(s=>s.status==="backfill-engine-failed").length<i+1||system.state.running);n++)await new Promise(resolve=>originalSetTimeout(resolve,5));
+   }
+   assert.equal(events.filter(s=>s.status==="backfill-engine-failed").length,i+1);
+   const scheduled=delays[0];
+   const expectedDelay=[60000,120000,240000,300000][i];
+   assert.ok(scheduled?.delay<=expectedDelay&&scheduled?.delay>expectedDelay-1000,"retry delay should match the capped backoff within timer scheduling precision");
+  }
+ }finally{
+  indexedDB.open=originalOpen;globalThis.setTimeout=originalSetTimeout;system.destroy();
+ }
+});
+
+test("partial database startup failure releases the already-open backfill database", async()=>{
+ const originalOpen=indexedDB.open.bind(indexedDB);let calls=0;
+ indexedDB.open=(...args)=>{calls++;if(calls===2)throw new Error("market database temporarily unavailable");return originalOpen(...args)};
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ try{
+  await system.start();
+  assert.equal(calls,2);
+  indexedDB.open=originalOpen;
+  const db=await new Promise((resolve,reject)=>{
+   const req=indexedDB.open("vegas-v9-backfill",3);
+   const timer=setTimeout(()=>reject(new Error("backfill DB remained blocked by leaked connection")),250);
+   req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains("upgrade-probe"))req.result.createObjectStore("upgrade-probe")};
+   req.onsuccess=()=>{clearTimeout(timer);resolve(req.result)};
+   req.onerror=()=>{clearTimeout(timer);reject(req.error)};
+   req.onblocked=()=>{};
+  });
+  db.close();
+  await new Promise((resolve,reject)=>{
+   const req=indexedDB.deleteDatabase("vegas-v9-backfill");
+   req.onsuccess=resolve;req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error("backfill DB deletion blocked after connection cleanup test"));
+  });
+ }finally{indexedDB.open=originalOpen;system.destroy()}
+});
+
+
+test("lease renewal failure aborts the current scan and automatically reacquires the lease", async()=>{
+ const events=[],originalFetch=globalThis.fetch,originalSetInterval=globalThis.setInterval,originalClearInterval=globalThis.clearInterval,originalSetTimeout=globalThis.setTimeout;
+ const externalDB=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open("vegas-v9-backfill",2);
+  req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains("tasks"))db.createObjectStore("tasks",{keyPath:"id"});if(!db.objectStoreNames.contains("staging")){const s=db.createObjectStore("staging",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("locks"))db.createObjectStore("locks",{keyPath:"id"})};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ let leaseTick=null,retry=null,blockRequests=true,fetchCalls=0;
+ globalThis.setInterval=(fn,delay,...args)=>{
+  if(delay===20000){leaseTick=()=>fn(...args);return 998877}
+  return originalSetInterval(fn,delay,...args);
+ };
+ globalThis.clearInterval=id=>{if(id!==998877)originalClearInterval(id)};
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay===30000){retry={fn,args,delay};return {unref(){}}}
+  return originalSetTimeout(fn,delay,...args);
+ };
+ globalThis.fetch=(input,options={})=>{
+  fetchCalls++;
+  if(blockRequests)return new Promise((resolve,reject)=>{
+   const signal=options.signal,abort=()=>reject(new Error("request aborted by lost lease"));
+   if(signal?.aborted)abort();else signal?.addEventListener("abort",abort,{once:true});
+  });
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  if(url.searchParams.has("from"))return Promise.resolve(response([]));
+  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
+  if(interval==="1h")return Promise.resolve(response(Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour))));
+  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
+  return Promise.resolve(response([candle(expected-2*step),candle(expected-step),candle(expected)]));
+ };
+ try{
+  const firstRun=system.start();
+  for(let i=0;i<200&&(!leaseTick||fetchCalls<1);i++)await new Promise(resolve=>originalSetTimeout(resolve,5));
+  assert.ok(leaseTick&&fetchCalls>0,"the scan must acquire a lease and begin fetching");
+  await new Promise((resolve,reject)=>{
+   const tx=externalDB.transaction(["locks"],"readwrite");
+   tx.objectStore("locks").put({id:"global",owner:"other-tab",expiresAt:Date.now()+60000});
+   tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+  });
+  leaseTick();
+  await firstRun;
+  assert.ok(events.some(s=>s.status==="backfill-lease-lost"),"lease ownership loss must be detected");
+  assert.ok(retry,"lease loss must schedule automatic recovery");
+  await new Promise((resolve,reject)=>{
+   const tx=externalDB.transaction(["locks"],"readwrite");
+   tx.objectStore("locks").put({id:"global",owner:"other-tab",expiresAt:0});
+   tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+  });
+  blockRequests=false;
+  retry.fn(...retry.args);
+  for(let i=0;i<500&&(!events.some(s=>s.status==="backfill-finished"&&s.interrupted===false)||system.state.running);i++)await new Promise(resolve=>originalSetTimeout(resolve,10));
+  assert.ok(events.some(s=>s.status==="backfill-finished"&&s.interrupted===false),"the same system must reacquire the lease and finish a later scan");
+ }finally{
+  externalDB.close();globalThis.fetch=originalFetch;globalThis.setInterval=originalSetInterval;globalThis.clearInterval=originalClearInterval;globalThis.setTimeout=originalSetTimeout;
+  system.destroy();
+ }
+});
+
+
+test("failed tasks revalidate local cache before honoring retry backoff", async()=>{
+ const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
+ const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
+ await clearMarketSeries(market,[completeKey,deferredKey]);
+ const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite");
+ marketTx.objectStore("candleRows").put({id:completeKey+"|"+t,series:completeKey,t,o:100,h:103,l:99,c:101,v:5});
+ marketTx.objectStore("candleRows").put({id:completeKey+"|"+(t+1),series:completeKey,t:t+1,o:100,h:103,l:99,c:101,v:5});
+ marketTx.objectStore("seriesMeta").put({id:completeKey,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:"gate-api-empty-multi-window-confirmed",historyBoundaryProof:{version:1,seriesKey:completeKey,timeframe:"4H",oldestTimestamp:t,method:"gate-api-empty-multi-window-confirmed",verifiedAt:now,probeWindows:[{from:t-200,to:t-1},{from:t-400,to:t-201}],emptyWindows:2},candleCount:1,oldestTimestamp:t,newestTimestamp:t,requestStatus:"history-complete-verified"});
+ marketTx.objectStore("seriesMeta").put({id:deferredKey,historyComplete:false,historyBoundaryReached:false,candleCount:0,oldestTimestamp:null,newestTimestamp:null,requestStatus:"history-gap-pending"});
+ await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
+ const taskTx=back.transaction(["tasks"],"readwrite");
+ taskTx.objectStore("tasks").put({id:completeKey,key:completeKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"4H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
+ taskTx.objectStore("tasks").put({id:deferredKey,key:deferredKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"8H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
+ await new Promise((resolve,reject)=>{taskTx.oncomplete=resolve;taskTx.onerror=taskTx.onabort=()=>reject(taskTx.error)});
+ market.close();back.close();
+ const events=[],requests=[],oldFetch=globalThis.fetch;
+ globalThis.fetch=async input=>{requests.push(String(input));return response([])};
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ try{
+  await system.start();
+  assert.ok(events.some(event=>event.status==="backfill-series-skipped"&&event.timeframe==="4H"),"a previously failed task with a verified complete local cache must be promoted to completed");
+  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="4H"));
+  assert.ok(events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="8H"),"an incomplete failed cache must still respect its retry backoff");
+  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=8h")),"verified or deferred series must not issue redundant Gate history requests");
+  assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
+  const backDB=await openBackfillDB();
+  const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+  backDB.close();
+  assert.equal(task.status,"completed");
+  assert.equal(task.nextRetryAt,0);
+ }finally{system.destroy();globalThis.fetch=oldFetch}
+});
+
+
+test("saved history cursor is advisory and reconciles to the actual local oldest candle", async()=>{
+ const seeded=await seedIncompleteOneHourWithCompletedTwoHour(),events=[],oldFetch=globalThis.fetch;
+ const back=await openBackfillDB();
+ try{const tx=back.transaction(["tasks"],"readwrite");tx.objectStore("tasks").put({id:seeded.twoHourKey,key:seeded.twoHourKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"2H",status:"pending",historyCursor:1,attempt:0,nextRetryAt:0});await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)})}finally{back.close()}
+ globalThis.fetch=async input=>{const url=new URL(String(input)),interval=url.searchParams.get("interval");if(url.searchParams.has("from"))return response([]);if(interval==="1h")return response(Array.from({length:12},(_,i)=>candle(Math.floor(Date.now()/3600000)*hour-(11-i)*hour)));return response([candle(expectedLatestCandleTimestamp("4H"))])};
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ try{await system.start();assert.ok(events.some(event=>event.status==="backfill-cursor-reconciled"),JSON.stringify(events))}finally{system.destroy();globalThis.fetch=oldFetch}
+});
+
+
+test("one local cache-check failure is isolated to its series and does not abort the full patrol", async()=>{
+ const contract="FAULT_USDT",events=[],market=await openMarketDB(),back=await openBackfillDB();
+ const tasks=["1H","2H","4H","8H","D"].map(timeframe=>{
+  const key="gate-usdt:"+contract+":"+timeframe;
+  return {id:key,key,symbol:"FAULT",contract,timeframe,status:"failed",attempt:1,nextRetryAt:Date.now()+120000,historyCursor:null};
+ });
+ const tx=back.transaction(["tasks"],"readwrite");
+ for(const task of tasks)tx.objectStore("tasks").put(task);
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
+ market.close();back.close();
+ const originalGetAll=IDBIndex.prototype.getAll,originalFetch=globalThis.fetch;
+ let injected=0;
+ IDBIndex.prototype.getAll=function(key){
+  if(injected<2&&this.name==="series"&&String(key||"").startsWith("gate-usdt:"+contract+":1H")){
+   injected++;
+   throw new Error("simulated local IndexedDB cache read failure");
+  }
+  return originalGetAll.call(this,key);
+ };
+ globalThis.fetch=async()=>response([]);
+ const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
+ try{
+  await system.start();
+  assert.equal(injected,2,"the local cache read fault must affect both the initial cache check and retry-backoff inspection");
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,1);
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,1);
+  assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5),"the complete patrol must finish despite one cache-check failure");
+  assert.equal(events.filter(event=>event.status==="backfill-engine-failed").length,0,"a per-series cache failure must not become an engine failure");
+  assert.ok(events.filter(event=>event.status==="backfill-series-deferred").length>=4,"remaining failed series must be inspected and deferred independently");
+ }finally{
+  system.destroy();
+  IDBIndex.prototype.getAll=originalGetAll;
+  globalThis.fetch=originalFetch;
+ }
+});
