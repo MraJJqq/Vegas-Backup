@@ -209,7 +209,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
 CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-6"
-APP_UPDATE_VERSION = "v9-20261206-8"
+APP_UPDATE_VERSION = "v9-20261206-9"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
