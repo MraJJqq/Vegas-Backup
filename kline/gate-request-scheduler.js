@@ -1,4 +1,5 @@
 import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2";
+import { withCrossTabRequestCache } from "./cross-tab-request-cache.js?v=v9-gate-response-cache-20261206-1";
 const DEFAULT_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 15000;
 const MAX_ATTEMPTS = 5;
@@ -11,6 +12,7 @@ let slotCursor = 0;
 const queue = [];
 const activeSeries = new Set();
 const inFlightRequests = new Map();
+const crossTabRequests = new Map();
 const concurrency = DEFAULT_CONCURRENCY;
 
 function abortError(signal) {
@@ -143,7 +145,8 @@ export function requestGateJSON(url, {
   timeoutMs = REQUEST_TIMEOUT_MS,
   maxAttempts = MAX_ATTEMPTS,
   shouldContinue = () => true,
-  fetchImpl = globalThis.fetch
+  fetchImpl = globalThis.fetch,
+  _crossTabManaged = false
 } = {}) {
   if (signal?.aborted) return Promise.reject(abortError(signal));
   if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
@@ -161,6 +164,37 @@ export function requestGateJSON(url, {
       pump();
     }
     return subscribe(existing, signal);
+  }
+  const nativeFetch = typeof fetchImpl === "function" && /\[native code\]/.test(Function.prototype.toString.call(fetchImpl));
+  if (dedupeKey && !_crossTabManaged && nativeFetch) {
+    const outerExisting = crossTabRequests.get(dedupeKey);
+    if (outerExisting?.controller.signal.aborted) crossTabRequests.delete(dedupeKey);
+    if (outerExisting && !outerExisting.controller.signal.aborted) {
+      const nextPriority = PRIORITY[priority] ?? PRIORITY.history;
+      if (nextPriority < outerExisting.priority) {
+        outerExisting.priority = nextPriority;
+        const activeInner = inFlightRequests.get(dedupeKey);
+        if (activeInner?.task && nextPriority < activeInner.task.priority) {
+          if (activeInner.task.active && activeInner.task.countedHistory && nextPriority === 0) {
+            activeHistory--;
+            activeInner.task.countedHistory = false;
+          }
+          activeInner.task.priority = nextPriority;
+          pump();
+        }
+      }
+      return subscribe(outerExisting, signal);
+    }
+    const controller = new AbortController();
+    const entry = { controller, subscribers: 0, settled: false, promise: null, task: null, priority: PRIORITY[priority] ?? PRIORITY.history };
+    entry.promise = withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
+      signal: lockSignal, priority: Object.keys(PRIORITY).find(name => PRIORITY[name] === entry.priority) || priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
+      _crossTabManaged: true
+    }), controller.signal);
+    crossTabRequests.set(dedupeKey, entry);
+    const cleanupOuter = () => { entry.settled = true; if (crossTabRequests.get(dedupeKey) === entry) crossTabRequests.delete(dedupeKey); };
+    entry.promise.then(cleanupOuter, cleanupOuter);
+    return subscribe(entry, signal);
   }
   const sharedController = new AbortController();
   const entry = { controller: sharedController, subscribers: 0, settled: false, promise: null, task: null };

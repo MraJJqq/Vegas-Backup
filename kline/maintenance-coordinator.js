@@ -9,14 +9,18 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   );
 
   async function executeCycle(reason) {
-    // Run the latest-data patrol first. The historical engine then performs its
-    // full local-history audit; serializing these passes avoids two simultaneous
-    // 110-series cache traversals while keeping both engines independent.
-    const update=await settle(()=>controller.refreshAll());
-    if(!canRun())return {skipped:true,reason:"not-active",update};
-    const backfillResult=await settle(()=>backfill.requestFullScan(reason));
+    // One device-local snapshot seeds both independent engines. Writes and
+    // post-merge verification still read fresh data; this snapshot is never
+    // reused to certify a completed backfill.
+    const inventoryResult=typeof controller.createLocalInventory==="function"
+      ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
+    const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
+    const update=await settle(()=>controller.refreshAll(inventory));
+    if(!canRun())return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
+    const backfillResult=await settle(()=>backfill.requestFullScan(reason,inventory));
     return {
       skipped:false,
+      inventory:inventoryResult,
       update,
       backfill:backfillResult,
       failed:[update,backfillResult].filter(item=>item.status==="rejected").length
