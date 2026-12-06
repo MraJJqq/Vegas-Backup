@@ -1,4 +1,4 @@
-import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-1";
+import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2";
 const DEFAULT_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 15000;
 const MAX_ATTEMPTS = 5;
