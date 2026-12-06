@@ -3,6 +3,25 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   let destroyed=false,suspended=false,cyclePromise=null,pendingRun=false,pendingReason="scheduled";
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
+  const settle=work=>Promise.resolve().then(work).then(
+    value=>({status:"fulfilled",value}),
+    reason=>({status:"rejected",reason})
+  );
+
+  async function executeCycle(reason) {
+    // Run the latest-data patrol first. The historical engine then performs its
+    // full local-history audit; serializing these passes avoids two simultaneous
+    // 110-series cache traversals while keeping both engines independent.
+    const update=await settle(()=>controller.refreshAll());
+    if(!canRun())return {skipped:true,reason:"not-active",update};
+    const backfillResult=await settle(()=>backfill.requestFullScan(reason));
+    return {
+      skipped:false,
+      update,
+      backfill:backfillResult,
+      failed:[update,backfillResult].filter(item=>item.status==="rejected").length
+    };
+  }
 
   function run(reason="scheduled") {
     if(!canRun())return Promise.resolve({skipped:true,reason:"not-active"});
@@ -11,15 +30,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
       if(reason==="integrity-mismatch"||pendingReason!=="integrity-mismatch")pendingReason=reason;
       return cyclePromise;
     }
-    const current=Promise.allSettled([
-      controller.refreshAll(),
-      backfill.requestFullScan(reason)
-    ]).then(results=>({
-      skipped:false,
-      update:results[0],
-      backfill:results[1],
-      failed:results.filter(item=>item.status==="rejected").length
-    })).finally(()=>{
+    const current=executeCycle(reason).finally(()=>{
       if(cyclePromise===current)cyclePromise=null;
       if(pendingRun&&canRun()){
         const nextReason=pendingReason;
@@ -48,7 +59,9 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     pendingReason="scheduled";
     await controller.resume();
     if(!canRun())return false;
-    await Promise.allSettled([controller.refreshAll(),backfill.resume()]);
+    const update=await settle(()=>controller.refreshAll());
+    if(!canRun())return false;
+    await settle(()=>backfill.resume());
     return true;
   }
 
