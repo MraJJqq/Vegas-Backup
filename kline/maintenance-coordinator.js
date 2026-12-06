@@ -35,6 +35,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   function suspend(){
     if(destroyed||suspended)return;
     suspended=true;
+    pendingRun=false;
+    pendingReason="scheduled";
     controller.suspend();
     backfill.suspend();
   }
@@ -42,6 +44,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   async function resume(){
     if(destroyed||isHidden())return false;
     suspended=false;
+    pendingRun=false;
+    pendingReason="scheduled";
     await controller.resume();
     if(!canRun())return false;
     await Promise.allSettled([controller.refreshAll(),backfill.resume()]);
