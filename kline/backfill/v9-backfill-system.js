@@ -165,15 +165,15 @@ function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",st
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  const proof=meta?.historyBoundaryProof;
- if(meta?.historyBoundaryReached!==true||!proof||proof.version!==1||meta.historyBoundaryStatus!==proof.method)return false;
+ if(meta?.historyBoundaryReached!==true||!proof||(proof.version!==1&&proof.version!==2)||meta.historyBoundaryStatus!==proof.method)return false;
  if(key!==null&&proof.seriesKey!==key)return false;
  if(tf!==null&&proof.timeframe!==tf)return false;
  if(!STEP[proof.timeframe])return false;
  if(!Number.isSafeInteger(proof.oldestTimestamp)||proof.oldestTimestamp<=0||!Number.isFinite(proof.verifiedAt)||proof.verifiedAt<=0)return false;
  if(proof.method==="epoch-floor-reached"){
-  if(proof.emptyWindows!==0||proof.oldestTimestamp>offset(proof.timeframe)||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==0)return false;
+  if(proof.version!==1||proof.emptyWindows!==0||proof.oldestTimestamp>offset(proof.timeframe)||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==0)return false;
  }else if(proof.method==="gate-api-empty-multi-window-confirmed"){
-  if(proof.emptyWindows!==2||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==2)return false;
+  if(proof.version!==2||proof.confirmationRounds!==2||!Number.isFinite(proof.firstVerifiedAt)||proof.firstVerifiedAt<=0||proof.firstVerifiedAt>=proof.verifiedAt||proof.verifiedAt-proof.firstVerifiedAt<30000||proof.emptyWindows!==2||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==2)return false;
   const [firstWindow,secondWindow]=proof.probeWindows;
   if(!Number.isSafeInteger(firstWindow.from)||!Number.isSafeInteger(firstWindow.to)||!Number.isSafeInteger(secondWindow.from)||!Number.isSafeInteger(secondWindow.to)||
    firstWindow.from<0||secondWindow.from<0||firstWindow.to!==proof.oldestTimestamp-1||secondWindow.to!==firstWindow.from-1||secondWindow.from>secondWindow.to)return false;
@@ -238,7 +238,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
-  let boundary=isVerifiedHistoryBoundary(meta,key,rows,tf),boundaryStatus=boundary?(meta.historyBoundaryStatus||"verified-existing-proof"):"not-yet-confirmed",boundaryProof=boundary?meta.historyBoundaryProof:null;
+  let boundary=isVerifiedHistoryBoundary(meta,key,rows,tf),boundaryStatus=boundary?(meta.historyBoundaryStatus||"verified-existing-proof"):"not-yet-confirmed",boundaryProof=boundary?meta.historyBoundaryProof:null,boundaryCandidatePending=false;
   if(!boundary&&canWork()){
    const oldest=rows[0].t;
    if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeWindows:[],emptyWindows:0}}
@@ -254,12 +254,29 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      const probe=await fetchRows(contract,tf,abort.signal,probeFrom,oldest-1);
      const probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-probeSpan+1);
      const probe2=probe2To>=probe2From?await fetchRows(contract,tf,abort.signal,probe2From,probe2To):[];
-     const confirmed=merge(probe,probe2);
-     if(confirmed.length){if(confirmed.at(-1).t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,confirmed);rows=mergePreserve(rows,confirmed,tf)}
-     else{boundary=true;boundaryStatus="gate-api-empty-multi-window-confirmed";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeWindows:[{from:probeFrom,to:oldest-1},{from:probe2From,to:probe2To}],emptyWindows:2}}
+     const confirmed=merge(probe,probe2),probeWindows=[{from:probeFrom,to:oldest-1},{from:probe2From,to:probe2To}];
+     if(confirmed.length){
+      if(confirmed.at(-1).t>=oldest)throw new Error("Historical pagination did not move backward");
+      await stageAndMerge(backDB,marketDB,key,tf,confirmed,{historyBoundaryCandidate:null});
+      rows=mergePreserve(rows,confirmed,tf);
+     }else{
+      const previous=meta.historyBoundaryCandidate;
+      const sameCandidate=previous?.seriesKey===key&&previous?.timeframe===tf&&previous?.oldestTimestamp===oldest&&
+       Array.isArray(previous.probeWindows)&&previous.probeWindows.length===2&&previous.probeWindows.every((window,index)=>window.from===probeWindows[index].from&&window.to===probeWindows[index].to);
+      const now=Date.now();
+      if(sameCandidate&&Number.isFinite(previous.firstCheckedAt)&&now-previous.firstCheckedAt>=30000){
+       boundary=true;boundaryStatus="gate-api-empty-multi-window-confirmed";
+       boundaryProof={version:2,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,firstVerifiedAt:previous.firstCheckedAt,verifiedAt:now,confirmationRounds:2,probeWindows,emptyWindows:2};
+       await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryCandidate:null});
+      }else{
+       const candidate={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,firstCheckedAt:sameCandidate?previous.firstCheckedAt:now,probeWindows};
+       await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryCandidate:candidate});
+       boundaryCandidatePending=true;
+      }
+     }
     }else{
      if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
-     await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
+     await stageAndMerge(backDB,marketDB,key,tf,older,{historyBoundaryCandidate:null});rows=mergePreserve(rows,older,tf);
     }
     const inner=findCandleGaps(rows,tf);
     for(const g of inner){if(g.misaligned||g.missingCount<1)throw new Error("Misaligned historical page");const patch=await fetchRange(contract,tf,g.from,g.to,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,patch);rows=mergePreserve(rows,patch,tf)}
@@ -304,7 +321,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    historyAuditPatch={fullHistoryGateVerifiedAt:Date.now(),fullHistoryGateVerifiedCount:gateHistory.length,fullHistoryGateFingerprint:fingerprintRows(gateHistory)};
    }
   }
-  const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
+  const persistedSnapshot=await withKlineSeriesLock(key,async()=>{
+   const raw=await readAll(marketDB,ROWS,"series",key),metaValue=await readOne(marketDB,META,key);
+   return {raw,rows:normalize(raw.map(({id,series,...row})=>row),tf),meta:metaValue};
+  });
+  const persisted=persistedSnapshot.rows,persistedMeta=persistedSnapshot.meta;
+  const persistedRowsValid=persistedSnapshot.raw.length===persisted.length&&persistedSnapshot.raw.every(row=>isValidCandle(row,tf)&&row.id===key+"|"+Number(row.t)&&row.series===key);
+  if(!persistedRowsValid||persistedMeta?.candleCount!==persisted.length||persistedMeta?.oldestTimestamp!==(persisted[0]?.t??null)||persistedMeta?.newestTimestamp!==(persisted.at(-1)?.t??null))throw new Error("Persisted IndexedDB rows/metadata verification failed");
   let localExpected=rows.filter(row=>row.t<=expected);
   const persistedRange=persisted.filter(row=>row.t>=rows[0].t&&row.t<=expected);
   if(persistedRange.length!==localExpected.length||persistedRange.some((row,index)=>row.t!==localExpected[index]?.t)||
@@ -316,10 +339,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after local-history scan");
   if(!boundary){
    await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null,...historyAuditPatch});
+   if(boundaryCandidatePending)return {boundaryPending:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf};
    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length};
   }
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
-   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null,...historyAuditPatch};
+   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null,...historyAuditPatch};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
@@ -361,6 +385,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       try{
        const result=await runTaskWithSeriesLease(task,backDB,marketDB);
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
+       if(result?.boundaryPending){
+        const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
+        failed.push(task.key);
+        await writeTask(backDB,{id:task.key,...task,status:"failed",historyCursor:result.historyCursor,attempt,nextRetryAt,lastError:"Historical boundary requires an independent second verification",updatedAt:Date.now()});
+        emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:"Historical boundary requires an independent second verification",retryPending:true,nextRetryAt});
+        continue;
+       }
        if(result?.more){
         await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:result.historyCursor,attempt:prior?.attempt||0,nextRetryAt:0,updatedAt:Date.now()});
         task.historyCursor=result.historyCursor;
