@@ -258,7 +258,7 @@ test("invalidates a completed-history marker when persisted candle count or boun
   const rows = [candle(hour), candle(2 * hour)];
   const key = "gate-usdt:SIM_USDT:1H";
   const meta = { id:key, historyBoundaryReached: true, historyBoundaryStatus:"gate-api-empty-multi-window-confirmed",
-    historyBoundaryProof:{version:1,seriesKey:key,timeframe:"1H",oldestTimestamp:hour,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:3400,to:3599},{from:3200,to:3399}],emptyWindows:2},
+    historyBoundaryProof:{version:2,seriesKey:key,timeframe:"1H",oldestTimestamp:hour,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:Date.now()-60000,verifiedAt:Date.now(),confirmationRounds:2,probeWindows:[{from:3400,to:3599},{from:3200,to:3399}],emptyWindows:2},
     candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };
   assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);
   assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);
@@ -722,6 +722,8 @@ test("repairs the EMA cache after a full load and incrementally advances it by o
     await wait(repaired);
     const firstMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(firstMeta.candleCount, 700);
+    assert.ok(firstMeta.closedSourceSignature, "EMA metadata must fingerprint only confirmed candles");
+    assert.deepEqual(firstMeta.newestCandleSnapshot, {t:initial.at(-1).t,o:initial.at(-1).o,h:initial.at(-1).h,l:initial.at(-1).l,c:initial.at(-1).c,v:initial.at(-1).v});
     const db = await openTestDB();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(["seriesMeta","emaRows"], "readwrite");
