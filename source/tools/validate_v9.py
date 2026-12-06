@@ -151,21 +151,30 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
+latest_write = controller.find('await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
 gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
-latest_ema = controller.find("await updateEmaCache(key,repaired)")
+latest_ema = controller.find("updateEmaCache(key,persistedRows)")
 if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
-    fail("legacy foreground EMA updates must remain after latest gap repair and coverage verification")
+    fail("foreground EMA persistence must remain after latest gap repair and persisted-cache verification")
 delegated_start = controller.find("if(!enableHistoryBackfill){")
-delegated_end = controller.find("return true;", delegated_start)
+delegated_end = controller.find("\n   }\n   try{\n    const repaired=await repairGaps(c,tf,merged);", delegated_start)
 delegated_block = controller[delegated_start:delegated_end] if delegated_start >= 0 and delegated_end >= 0 else ""
-if "if(tf===\"D\")await updateEmaCache(key,merged);" not in delegated_block or delegated_block.count("updateEmaCache") != 1:
-    fail("delegated foreground refresh may persist EMA only for daily REST candles; independent backfill remains isolated")
+if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
+        "const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);" not in delegated_block or
+        "updateEmaCache(key,persistedRows)" not in delegated_block or
+        "verifyLatestEma(key,persistedRows,db)" not in delegated_block or
+        "status:\"latest-gap-repaired\"" not in delegated_block):
+    fail("delegated foreground refresh must repair and verify latest K-line continuity and EMA for every timeframe")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "void backfill.start()" not in runtime:
-    fail("runtime must start the independent backfill engine and disable controller-owned history repair")
+if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
+        "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
+        "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
+        "refreshCardQuotes();runKlineMaintenance()" not in runtime):
+    fail("runtime must coordinate latest-candle updates and independent full-history backfill through one maintenance lifecycle")
+if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
+    fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
@@ -186,7 +195,7 @@ if "memoryCacheIncomplete" not in controller or "while(memoryCache.size>8)" not 
     fail("V9 volatile fallback must preserve each retained series in full and mark evicted series incomplete")
 if "truncated:" in controller or "cache-memory-limit" in controller:
     fail("V9 volatile fallback still truncates candle history")
-if 'createIndex("series","series"' not in controller or 'rowsStore.put({id:key+"|"+c.t,series:key,...c})' not in controller:
+if 'createIndex("series","series"' not in controller or not ('rowsStore.put({id:key+"|"+c.t,series:key,...c})' in controller or 'rowsStore.put({id,series:key,...row})' in controller) or 'const id=key+"|"+row.t' not in controller:
     fail("V9 per-candle IndexedDB storage is missing")
 if "navigator.storage?.estimate" not in controller or "cache-storage-pressure" not in controller:
     fail("V9 browser storage pressure monitoring is missing")
@@ -198,8 +207,9 @@ if "discardedLegacyArray" not in controller:
 
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
-KLINE_SYNC_VERSION = "v9-local-kline-20261203-19"
-APP_UPDATE_VERSION = "v9-20261203-20"
+KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-6"
+APP_UPDATE_VERSION = "v9-20261206-8"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -218,7 +228,7 @@ if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").
 runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
 if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
-if f'gate-kline-controller.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
+if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in runtime_source:
     fail("Gate K-line controller import cache version is not refreshed")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
@@ -230,6 +240,7 @@ if "userRotationPaused" not in runtime_source:
 
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
+backfill = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
     fail("historical 2H buckets must require both aligned 1H candles")
 if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in controller:
@@ -245,14 +256,19 @@ if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows
     fail("historical boundary must be confirmed by probing the complete earlier range")
 if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
     fail("Gate volume must be retained and aggregated into 2H candles")
-if "ohlcvMismatches" not in controller or "volumeVerification:missingPairs===0&&mismatches===0" not in controller:
-    fail("2H source verification must include volume")
+if "ohlcvMismatches" not in controller or "sameOHLCV(found,row)" not in backfill or "volumeVerification:hourly.length===0||checked===0?" not in controller:
+    fail("2H source verification must compare persisted OHLCV and reject empty source checks")
 if "history-page-saved" not in controller or "historyRoundTimer" not in controller:
     fail("historical pagination must rotate fairly across all series")
-if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
+if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows,task.timeframe)" not in controller or "closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1" not in controller:
     fail("persisted EMA values must be independently recalculated before verification")
-if "res.status===408" not in controller or "retryAfter" not in controller:
-    fail("Gate request retry must handle HTTP 408 and Retry-After")
+scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8")
+if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
+    fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
+if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
+    fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in backfill:
+    fail("both K-line engines must load the same current shared Gate scheduler release")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
