@@ -764,7 +764,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   const prototype = Object.getPrototypeOf(db);
   const originalTransaction = prototype.transaction;
   prototype.transaction = function(storeNames, mode, ...options) {
-    if (mode === "readwrite") throw new Error("simulated IndexedDB transaction failure");
+    if (this.name === "vegas-v9-market-cache" && mode === "readwrite") throw new Error("simulated IndexedDB market-cache transaction failure");
     return originalTransaction.call(this, storeNames, mode, ...options);
   };
   db.close();

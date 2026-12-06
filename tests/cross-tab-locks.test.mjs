@@ -1,6 +1,7 @@
+import "fake-indexeddb/auto";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLeaseLockRunner } from "../kline/cross-tab-locks.js";
+import { createLeaseLockRunner, withKlineNamedLock } from "../kline/cross-tab-locks.js";
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -40,4 +41,20 @@ test("IndexedDB lease fallback serializes the same lock across independent tabs"
   assert.equal(completed, 2);
   assert.equal(maximum, 1, "two tabs must never hold the same lease simultaneously");
   assert.equal(records.size, 0, "lease must be released after both operations");
+});
+
+test("production IndexedDB fallback serializes same-origin lock holders without Web Locks", async () => {
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  let active = 0, maximum = 0;
+  const work = async () => {
+    active++;
+    maximum = Math.max(maximum, active);
+    await delay(30);
+    active--;
+  };
+  await Promise.all([
+    withKlineNamedLock("vegas-v9-kline:SIM:1H", work, { failClosed: true }),
+    withKlineNamedLock("vegas-v9-kline:SIM:1H", work, { failClosed: true })
+  ]);
+  assert.equal(maximum, 1, "IndexedDB-backed lease must serialize same-origin holders when navigator.locks is absent");
 });

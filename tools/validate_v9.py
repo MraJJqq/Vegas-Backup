@@ -208,8 +208,8 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-10"
-APP_UPDATE_VERSION = "v9-20261206-10"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-11"
+APP_UPDATE_VERSION = "v9-20261206-11"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -272,6 +272,9 @@ if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTime
     fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
 if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-5" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-5" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
+series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
+if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2" not in scheduler or "failClosed: true" not in series_coordinator:
+    fail("K-line series mutations must use the current fail-closed cross-tab lease coordinator")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:

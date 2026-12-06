@@ -321,6 +321,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   assert.match(backfill, /candleSourceWins\(row,req\.result\)/);
   assert.match(backfill, /invalidateEmaCache\(marketDB,key/);
   assert.match(coordinator, /withKlineNamedLock/);
+  assert.match(coordinator, /failClosed: true/);
   assert.match(crossTabLocks, /navigator\?\.locks/);
   assert.match(crossTabLocks, /indexedDB\.open/);
   assert.match(crossTabLocks, /localQueues/);
@@ -367,7 +368,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-10/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-11/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
