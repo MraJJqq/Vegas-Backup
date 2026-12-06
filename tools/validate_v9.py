@@ -208,7 +208,7 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-5"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-6"
 APP_UPDATE_VERSION = "v9-20261206-8"
 static_versions = set()
 static_version_sources = {}
@@ -230,6 +230,9 @@ if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in runtime_source:
     fail("Gate K-line controller import cache version is not refreshed")
+backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
+    fail("backfill engine imports a stale Gate K-line controller module")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
 pause_controller = (ROOT / "modules/kline-rotation-pause.js").read_text(encoding="utf-8")
