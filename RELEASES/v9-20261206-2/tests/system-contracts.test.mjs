@@ -239,6 +239,7 @@ test("Gate quotes retain bounded foreground refresh and failure handling", async
 
 test("EMA renders from available local history while backfill continues", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  const backfill = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
   const overlay = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
@@ -250,7 +251,9 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,emaValues\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows\)/);
+  assert.match(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
+  assert.match(controller, /function isClosedCandle\(/);
+  assert.match(controller, /function calculateEmaRows\(/);
   assert.doesNotMatch(controller, /w\.setVegasEmaCandles\?\.\(complete\?rows:\[\]\)/);
   assert.doesNotMatch(controller, /payload\.ema|cloudEma/);
   assert.match(controller, /from "\.\/ema-engine\.js\?v=/);
@@ -294,13 +297,15 @@ test("V9 startup checks the local cache once and symbol rotation never owns the 
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
   const suspend = runtime.slice(runtime.indexOf("function suspendRuntime("), runtime.indexOf("function resumeRuntime("));
-  assert.match(suspend, /controller\.suspend\(\);backfill\.suspend\(\)/);
+  assert.match(suspend, /maintenance\.suspend\(\)/);
   const resume = runtime.slice(runtime.indexOf("function resumeRuntime("), runtime.indexOf("function teardown("));
-  assert.ok(resume.indexOf("controller.resume()") >= 0 && resume.indexOf("controller.resume()") < resume.indexOf("backfill.resume()"));
+  assert.match(resume, /maintenance\.resume\(\)/);
+  assert.match(runtime, /maintenance\.suspend\(\)/);
+  assert.match(runtime, /maintenance\.destroy\(\)/);
   assert.match(backfill, /const MARKET_DB="vegas-v9-market-cache".*BACKFILL_DB="vegas-v9-backfill"/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
   assert.doesNotMatch(backfill, /latestSweepAbort|reconcileLatest|latest-open-sweep/);
-  assert.match(backfill, /fetchRows\(contract,tf,abort\.signal,undefined,undefined,rows\.length\?3:PAGE\)/);
+  assert.match(backfill, /fetchRows\(contract,tf,abort\.signal,undefined,undefined,rows\.length\?3:PAGE,"latest"\)/);
 });
 
 test("K-line realtime writes and historical backfill share one per-series coordinator", async () => {
@@ -310,7 +315,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   assert.match(controller, /withKlineSeriesLock\(key,\(\)=>writeUnlocked/);
   assert.match(controller, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
-  assert.match(backfill, /withKlineSeriesLock\(task\.key,async\(\)=>/);
+  assert.match(backfill, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /candleSourceWins\(row,req\.result\)/);
   assert.match(backfill, /invalidateEmaCache\(marketDB,key/);
@@ -321,11 +326,13 @@ test("K-line realtime writes and historical backfill share one per-series coordi
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(controller, /EMA_VERSION=2/);
+  assert.match(controller, /EMA_VERSION=4/);
+  assert.match(controller, /newestCandleSnapshot:candleSnapshot\(rows\[rows\.length-1\]\)/);
+  assert.match(controller, /meta\.closedSourceSignature!==closedEmaSourceSignature\(rows,tf\)/);
   assert.match(controller, /meta\.valid!==true/);
   assert.match(controller, /valid:true,candleCount:rows\.length/);
   assert.match(backfill, /valid:false,invalidatedAt:Date\.now\(\)/);
-  assert.match(backfill, /reason:"history-backfill"/);
+  assert.match(backfill, /invalidateEmaCache\(marketDB,key,"backfill-candle-series-changed"\)/);
 });
 
 test("backfill no longer starts a competing periodic latest-candle patrol", async () => {
@@ -348,43 +355,72 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
-  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*controller\.refreshAll\(\);void backfill\.requestFullScan\(\)/);
-  assert.match(backfill, /function requestFullScan\(\).*if\(running\)\{rerunRequested=true;return runPromise\}/);
+  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\(\)/);
+  assert.match(backfill, /function requestFullScan\(reason="scheduled"\).*if\(running\)\{if\(reason==="integrity-mismatch"\)rerunRequested=true;return runPromise\}/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
 });
  
-test("each foreground K-line refresh triggers a full-history cache audit without overlapping the update", async () => {
+test("each foreground K-line refresh scans all local history while Gate source reconciliation is rate-bounded", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-1/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-8/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
-  const completeCheck = backfill.slice(backfill.indexOf("async function isSeriesComplete"), backfill.indexOf("async function runTask"));
-  assert.match(completeCheck, /readAll\(marketDB,ROWS,"series",task\.key\)/);
-  assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
+  const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
+  assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
+  assert.match(fullHistoryCheck, /Persisted full-local-history verification failed/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
+  assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
+  assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /if\(expected<historyFrom\)/);
+  assert.match(backfill, /full-history-audit-deferred/);
+  assert.doesNotMatch(backfill, /async function isSeriesComplete/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
 
 
 test("five-minute Gate latest patrol checks all 22 instruments across all five periods with bounded concurrency", async () => {
   const controller = await source("kline/gate-kline-controller.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
   const runtime = await source("modules/v9-runtime.js");
   assert.match(controller, /async function refreshAll\(\)/);
   assert.match(controller, /buildPatrolPlan\(instruments,symbol,timeframe\)/);
   assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
-  assert.match(controller, /async function auditHistoricalSample\(task,cycle\)/);
-  assert.match(controller, /historical-source-corrected/);
+  assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);
   assert.match(controller, /async function runEmaRepairQueue\(\)/);
   assert.match(controller, /emaRepair\|/);
   assert.match(controller, /EMA persistence failed independent read-back verification/);
-  assert.match(runtime, /controller\.refreshAll\(\)/);
+  const maintenance = await source("kline/maintenance-coordinator.js");
+  assert.match(maintenance, /controller\.refreshAll\(\)/);
+  assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
+  assert.match(runtime, /maintenance\.run\(\)/);
   assert.match(runtime, /void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime, /if\(INSTRUMENTS\.length!==22/);
+});
+
+
+test("both K-line engines share one prioritized Gate request scheduler", async () => {
+  const controller = await source("kline/gate-kline-controller.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const scheduler = await source("kline/gate-request-scheduler.js");
+  assert.match(controller, /requestGateJSON\(url/);
+  assert.match(backfill, /requestGateJSON\(url/);
+  assert.match(scheduler, /activeHistory < concurrency - 1/);
+  assert.match(scheduler, /inFlightRequests/);
+  assert.match(scheduler, /vegas-v9-gate-rest-slot-/);
+  assert.match(scheduler, /vegas-v9-gate-series-/);
+  assert.match(scheduler, /return subscribe\(existing, signal\)/);
+  assert.match(controller, /keyOf\(c,"1H"\)/);
+  assert.match(backfill, /tf==="2H"\?"1H":tf/);
 });
