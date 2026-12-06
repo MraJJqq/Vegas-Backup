@@ -1,11 +1,11 @@
 # VEGAS V9 — Independent Backup
 
-This repository preserves an immutable historical `source/` baseline and a separately versioned, independently buildable V9 release snapshot. The latest synchronized application is `RELEASES/v9-20261206-1/`; it does not fetch application code or assets from the upstream V9 repository at runtime or during build/deploy.
+This repository preserves an immutable historical `source/` baseline and a separately versioned, independently buildable V9 release snapshot. The latest synchronized application is `RELEASES/v9-20261206-2/`; it does not fetch application code or assets from the upstream V9 repository at runtime or during build/deploy.
 
 ## Restore and test the latest release
 
 1. Clone **Vegas-Backup**.
-2. Open `RELEASES/v9-20261206-1/` as the current application root.
+2. Open `RELEASES/v9-20261206-2/` as the current application root.
 3. Run:
 
 ```bash
@@ -18,7 +18,7 @@ The immutable `source/` baseline is preserved separately and is also tested by t
 
 ## Independent deployment
 
-The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261206-1/` to GitHub Pages. Enable **Settings → Pages → Build and deployment → GitHub Actions**. After enabling Pages with **GitHub Actions** in repository settings, run **Deploy Vegas Backup** manually to publish the latest synchronized release.
+The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261206-2/` to GitHub Pages. Enable **Settings → Pages → Build and deployment → GitHub Actions**. After enabling Pages with **GitHub Actions** in repository settings, run **Deploy Vegas Backup** manually to publish the latest synchronized release.
 
 ## Independence contract
 
@@ -28,4 +28,4 @@ The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261206-1/`
 - No runtime import or asset path points to the V9 repository.
 - `ARCHIVE/FILE-MANIFEST.txt` records the preserved baseline, current release, and retained backup-only files.
 
-Latest upstream release: `MraJJqq/V9@c70a3aca10f560d5376a2ce892823effc5dd27f8`.
+Latest upstream release: `MraJJqq/V9@ca9d06799a59d6835582335a00ad6d4a53b4e88c`.
