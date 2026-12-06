@@ -89,6 +89,8 @@ test("full cache inspection detects duplicate conflicts, gaps, invalid rows and 
  assert.ok(zero.issues.includes("metadata-count-mismatch"));
  const missing=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],null,"1H",key);
  assert.ok(missing.issues.includes("metadata-missing"));
+ const partial=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],{id:key,candleCount:1,oldestTimestamp:3600},"1H",key);
+ assert.ok(partial.issues.includes("metadata-missing"),"all three metadata fields are required; one surviving field is not sufficient");
  const wrongKey=inspectCandleCacheIntegrity([{id:"wrong",series:key,...first}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
  assert.ok(wrongKey.issues.includes("row-key-mismatch"));
  const invalid=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,t:3600,o:100,h:90,l:95,c:100,v:1}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
