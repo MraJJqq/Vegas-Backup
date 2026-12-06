@@ -1,4 +1,4 @@
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-4";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-5";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
 
@@ -272,7 +272,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const fullHistoryAuditDue=forceFullHistoryAudit||!Number.isFinite(meta.fullHistoryGateVerifiedAt)||Date.now()-meta.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL;
   let historyAuditPatch={};
   if(fullHistoryAuditDue){
-   const historyFrom=rows[0].t,gateHistory=await fetchRange(contract,tf,historyFrom,expected,abort.signal);
+   const historyFrom=rows[0].t;
+   if(expected<historyFrom){
+    emit({status:"full-history-audit-deferred",symbol,contract,timeframe:tf,historyFrom,expected,reason:"no-completed-range"});
+   }else{
+   const gateHistory=await fetchRange(contract,tf,historyFrom,expected,abort.signal);
    if(!gateHistory.length)throw new Error("Gate full-history verification returned no candles");
    const gateTimes=new Set(gateHistory.map(row=>row.t));
    const localInRange=rows.filter(row=>row.t>=historyFrom&&row.t<=expected);
@@ -297,6 +301,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     }));
    }
    historyAuditPatch={fullHistoryGateVerifiedAt:Date.now(),fullHistoryGateVerifiedCount:gateHistory.length,fullHistoryGateFingerprint:fingerprintRows(gateHistory)};
+   }
   }
   const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
   let localExpected=rows.filter(row=>row.t<=expected);
