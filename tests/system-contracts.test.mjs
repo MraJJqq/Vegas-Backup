@@ -312,6 +312,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const coordinator = await source("kline/series-coordinator.js");
+  const crossTabLocks = await source("kline/cross-tab-locks.js");
   assert.match(controller, /withKlineSeriesLock\(key,\(\)=>writeUnlocked/);
   assert.match(controller, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
@@ -319,8 +320,10 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   assert.match(backfill, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /candleSourceWins\(row,req\.result\)/);
   assert.match(backfill, /invalidateEmaCache\(marketDB,key/);
-  assert.match(coordinator, /navigator\?\.locks/);
-  assert.match(coordinator, /localQueues/);
+  assert.match(coordinator, /withKlineNamedLock/);
+  assert.match(crossTabLocks, /navigator\?\.locks/);
+  assert.match(crossTabLocks, /indexedDB\.open/);
+  assert.match(crossTabLocks, /localQueues/);
 });
 
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
@@ -364,7 +367,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-8/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-10/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
@@ -419,7 +422,7 @@ test("both K-line engines share one prioritized Gate request scheduler", async (
   assert.match(scheduler, /activeHistory < concurrency - 1/);
   assert.match(scheduler, /inFlightRequests/);
   assert.match(scheduler, /vegas-v9-gate-rest-slot-/);
-  assert.match(scheduler, /vegas-v9-gate-series-/);
+  assert.match(scheduler, /withKlineNamedLock/);
   assert.match(scheduler, /return subscribe\(existing, signal\)/);
   assert.match(controller, /keyOf\(c,"1H"\)/);
   assert.match(backfill, /tf==="2H"\?"1H":tf/);

@@ -303,6 +303,38 @@ test("preserves version-2 Gate history boundary proof during routine REST update
   }
 });
 
+test("does not preserve malformed version-1 boundary proof during routine REST refresh", async () => {
+  const contract = "SIM_V1_BOUNDARY_REJECT_USDT", key = "gate-usdt:" + contract + ":1H";
+  const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
+  const oldest = rows[0].t, oldFetch = globalThis.fetch;
+  const invalidV1 = {
+    version: 1, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+    method: "epoch-floor-reached", verifiedAt: Date.now(), probeWindows: [], emptyWindows: 0
+  };
+  const db = await openTestDB(), tx = db.transaction(["candleRows", "seriesMeta"], "readwrite");
+  for (const row of rows) tx.objectStore("candleRows").put({ id: key + "|" + row.t, series: key, ...row });
+  tx.objectStore("seriesMeta").put({
+    id: key, source: "Gate USDT perpetual", schemaVersion: 3, cacheMode: "indexeddb",
+    historyBoundaryReached: true, historyComplete: true, historyBoundaryStatus: invalidV1.method,
+    historyBoundaryProof: invalidV1, latestGapStatus: "clear", candleCount: rows.length,
+    oldestTimestamp: oldest, newestTimestamp: rows.at(-1).t
+  });
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
+  db.close();
+  globalThis.fetch = async () => response(rows);
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    await wait(controller.select("SIM_V1_BOUNDARY_REJECT", contract, "1H"));
+    const meta = await readStore("seriesMeta", key);
+    assert.equal(meta.historyBoundaryReached, false, "invalid v1 proof must not keep the historical boundary marker");
+    assert.equal(meta.historyBoundaryProof, null, "invalid v1 proof must be discarded");
+    assert.equal(meta.historyComplete, false, "invalid v1 proof must not imply full history completion");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("rejects version-2 history boundary proofs with empty or reversed probe windows", () => {
   const key = "gate-usdt:SIM_PROOF_WINDOW_USDT:1H", oldest = 10 * hour, now = Date.now();
   const valid = {
@@ -1108,7 +1140,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
     const url = new URL(String(input));
     const contract = url.searchParams.get("contract");
     const interval = url.searchParams.get("interval");
-    if (contract === instruments[0].gateContract && interval === "1h" && !url.searchParams.has("from") && !failedOnce) {
+    if (contract === instruments[0].gateContract && interval === "4h" && !url.searchParams.has("from") && !failedOnce) {
       failedOnce = true;
       return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
     }
@@ -1145,7 +1177,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
     assert.ok(result, "the patrol must finish after resume");
     assert.equal(result.total, 110);
     assert.equal(result.concurrency, 2);
-    assert.equal(result.completed, 109, JSON.stringify(result));
+    assert.equal(result.completed, 109, JSON.stringify({result,failedStates:states.filter(state=>/fail|error/i.test(state.status||""))}));
     assert.equal(result.failed, 1, JSON.stringify(result));
     assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
     assert.equal(controller.state.historyQueue.total, 110);

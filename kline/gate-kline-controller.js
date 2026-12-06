@@ -1,6 +1,7 @@
+import { isValidHistoryBoundaryProof } from "./history-boundary-proof.js?v=v9-history-proof-20261206-1";
 import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v9-local-kline-20261202-3";
 import { withKlineSeriesLock } from "./series-coordinator.js";
-import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
+import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206-5";
 const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=4;
 let storageCheckAt=0;
 const INTERVALS=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
@@ -63,12 +64,8 @@ export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
 }
 export function isHistoryCacheConsistent(meta,rows,tf){
  if(!meta||meta.historyBoundaryReached!==true)return true;
- const valid=normalize(rows,tf),proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
- const proofValid=meta.historyBoundaryStatus===proof?.method&&proof?.seriesKey===meta.id&&proof?.timeframe===tf&&proof?.oldestTimestamp===(valid[0]?.t??null)&&
-  (proof?.method==="epoch-floor-reached"?proof.version===1&&proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
-   proof?.method==="gate-api-empty-multi-window-confirmed"&&proof.version===2&&proof.confirmationRounds===2&&Number.isFinite(proof.firstVerifiedAt)&&proof.firstVerifiedAt>0&&proof.firstVerifiedAt<proof.verifiedAt&&proof.verifiedAt-proof.firstVerifiedAt>=30000&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
-   Number.isSafeInteger(windows[0]?.from)&&Number.isSafeInteger(windows[0]?.to)&&Number.isSafeInteger(windows[1]?.from)&&Number.isSafeInteger(windows[1]?.to)&&
-   windows[0].from>=0&&windows[0].from<=windows[0].to&&windows[0].to===proof.oldestTimestamp-1&&windows[1].from>=0&&windows[1].from<=windows[1].to&&windows[1].to===windows[0].from-1);
+ const valid=normalize(rows,tf),proof=meta.historyBoundaryProof;
+ const proofValid=isValidHistoryBoundaryProof(proof,{key:meta.id,timeframe:tf,oldestTimestamp:valid[0]?.t??null,status:meta.historyBoundaryStatus});
  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
 }
 export function areCandleSeriesEqual(actualRows,expectedRows,tf){
@@ -545,7 +542,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let pending=rows.length,metadataStarted=false;
     const finishRows=()=>{if(pending||metadataStarted||failed)return;metadataStarted=true;
      const idx=rowsStore.index("series"),cr=idx.count(key),fr=idx.openCursor(IDBKeyRange.only(key),"next"),rr=idx.openCursor(IDBKeyRange.only(key),"prev");let count,first,last,cd=false,fd=false,rd=false;
-     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",priorProof=previous.historyBoundaryProof,proofWindows=priorProof?.probeWindows,proofV2Valid=priorProof?.version===2&&priorProof.method==="gate-api-empty-multi-window-confirmed"&&priorProof.confirmationRounds===2&&Number.isFinite(priorProof.firstVerifiedAt)&&priorProof.firstVerifiedAt>0&&Number.isFinite(priorProof.verifiedAt)&&priorProof.firstVerifiedAt<priorProof.verifiedAt&&priorProof.verifiedAt-priorProof.firstVerifiedAt>=30000&&priorProof.emptyWindows===2&&Array.isArray(proofWindows)&&proofWindows.length===2&&Number.isSafeInteger(proofWindows[0]?.from)&&Number.isSafeInteger(proofWindows[0]?.to)&&Number.isSafeInteger(proofWindows[1]?.from)&&Number.isSafeInteger(proofWindows[1]?.to)&&proofWindows[0].from>=0&&proofWindows[0].from<=proofWindows[0].to&&proofWindows[0].to===priorProof.oldestTimestamp-1&&proofWindows[1].from>=0&&proofWindows[1].from<=proofWindows[1].to&&proofWindows[1].to===proofWindows[0].from-1,sameBoundary=previous.historyBoundaryReached===true&&(priorProof?.version===1||proofV2Valid)&&priorProof?.seriesKey===key&&priorProof?.timeframe===tf&&previous.historyBoundaryStatus===priorProof?.method&&priorProof?.oldestTimestamp===(first?.value?.t??null)&&previous.oldestTimestamp===(first?.value?.t??null),boundary=!invalidateHistory&&(enableHistoryBackfill?(done===true||previous.historyBoundaryReached===true):sameBoundary),proof=boundary&&sameBoundary?previous.historyBoundaryProof:null,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?previous.historyBoundaryStatus:"not-yet-confirmed",historyBoundaryProof:proof,latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",cacheIntegrityStatus:"pending",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:null})};
+     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",priorProof=previous.historyBoundaryProof,proofWindows=priorProof?.probeWindows,sameBoundary=previous.historyBoundaryReached===true&&isValidHistoryBoundaryProof(priorProof,{key,timeframe:tf,oldestTimestamp:first?.value?.t??null,status:previous.historyBoundaryStatus})&&previous.oldestTimestamp===(first?.value?.t??null),boundary=!invalidateHistory&&(enableHistoryBackfill?(done===true||previous.historyBoundaryReached===true):sameBoundary),proof=boundary&&sameBoundary?previous.historyBoundaryProof:null,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?previous.historyBoundaryStatus:"not-yet-confirmed",historyBoundaryProof:proof,latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",cacheIntegrityStatus:"pending",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:null})};
      cr.onsuccess=()=>{count=cr.result;cd=true;save()};fr.onsuccess=()=>{first=fr.result;fd=true;save()};rr.onsuccess=()=>{last=rr.result;rd=true;save()};cr.onerror=fr.onerror=rr.onerror=()=>fail(new Error("IndexedDB cache index update failed"));
     };
     if(!pending)finishRows();
@@ -790,7 +787,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    await Promise.all(Array.from({length:concurrency},()=>worker()));
    pendingHistory=plan.some(task=>!completed.has(task.key)&&!failed.has(task.key));
-   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
+   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,failedSeries:[...failed.entries()].map(([key,error])=>({key,error})),interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
   }finally{
    queueRunning=false;
    if(queueRestartRequested&&canWork()){queueRestartRequested=false;void runHistoryQueue()}
