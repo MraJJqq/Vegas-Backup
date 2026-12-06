@@ -5,7 +5,7 @@ import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/univer
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261205-2";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261206-4";
 import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261206-6";
-import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-3";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-4";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261205-2";
 
 const lifecycle=createLifecycleScope();
