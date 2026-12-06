@@ -7,12 +7,14 @@ import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
  const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=14400;
- const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
+ const firstVerifiedAt=Date.now()-60000,proof={version:2,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt,verifiedAt:Date.now(),confirmationRounds:2,probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
  const meta={historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof};
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest)],tf),true);
  assert.equal(isVerifiedHistoryBoundary(meta,"gate-usdt:OTHER_USDT:4H",[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest+3600)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,emptyWindows:1}},key,[candle(oldest)],tf),false);
+ const legacyProof={...proof,version:1};delete legacyProof.firstVerifiedAt;delete legacyProof.confirmationRounds;
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:legacyProof},key,[candle(oldest)],tf),false,"legacy single-round Gate boundary proofs must be rechecked");
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,timeframe:"1H"}},key,[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
 });
@@ -59,8 +61,13 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
  market.close();back.close();return {twoHourKey:key};
 }
 async function seed(){
- const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
+ const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows","seriesMeta"],"readwrite");
  const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,closed2H=partial2H-2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
+ const oneHourKey="gate-usdt:SIM_USDT:1H",hourlyRows=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
+ for(const row of hourlyRows)tx.objectStore("candleRows").put({id:oneHourKey+"|"+row[0],series:oneHourKey,...{t:row[0],v:row[1],c:row[2],h:row[3],l:row[4],o:row[5]}});
+ const oldestHour=hourlyRows[0][0],probeSpan=100*hour,probeFrom=Math.max(0,oldestHour-probeSpan),probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-probeSpan+1);
+ const boundaryProof={version:2,seriesKey:oneHourKey,timeframe:"1H",oldestTimestamp:oldestHour,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:now-60000,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:probeFrom,to:oldestHour-1},{from:probe2From,to:probe2To}],emptyWindows:2};
+ tx.objectStore("seriesMeta").put({id:oneHourKey,historyBoundaryReached:true,historyBoundaryStatus:boundaryProof.method,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",candleCount:hourlyRows.length,oldestTimestamp:oldestHour,newestTimestamp:hourlyRows.at(-1)[0],fullHistoryGateVerifiedAt:now,cacheMode:"indexeddb"});
  tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
  tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
   tx.objectStore("candleRows").put({id:partial2HKey+"|"+closed2H,series:partial2HKey,t:closed2H,o:900,h:905,l:895,c:902,v:50,_wsReceivedAt:Date.now()+60000});
@@ -85,10 +92,11 @@ test("backfill exposes only the independent historical lifecycle", () => {
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
- let historical4hPageSent=false;
+ let historical4hPageSent=false,latestRequests=0;
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  if(!url.searchParams.has("from"))latestRequests++;
   if(url.searchParams.has("from")){
    const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
    if(interval==="4h"&&!historical4hPageSent){historical4hPageSent=true;return response([candle(Math.floor(to/(4*hour))*4*hour)])}
@@ -105,29 +113,60 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
  try{
   await system.start();
-  const result=events.find(event=>event.status==="backfill-finished");
+  assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
+  const realNow=Date.now;
+  try{
+   for(let pass=1;pass<=5&&new Set(events.filter(event=>event.status==="backfill-series-completed").map(event=>event.timeframe)).size<5;pass++){
+    Date.now=()=>realNow()+pass*60000;
+    await system.start();
+   }
+  }finally{Date.now=realNow}
+  const result=events.filter(event=>event.status==="backfill-finished").at(-1);
   assert.ok(result,JSON.stringify(events));
   assert.equal(result.total,5);
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const pageProgress=events.find(event=>event.status==="backfill-series-progress"&&event.timeframe==="4H");
   assert.ok(pageProgress&&Number.isFinite(pageProgress.historyCursor),"multi-page history must persist a per-series cursor");
-  assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
+  assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.timeframe!=="4H"),"other periods must also be independently scanned while a long history series yields");
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
-  assert.ok(updated.length>=5,"completed and paged series must hand off through the controller callback");
+  assert.ok(verifyCalls>=5,"every completed series must independently verify its EMA cache after the Gate history scan");
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
+  const firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
+  assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
   const verifyCallsBeforeRestart=verifyCalls;
+  const staleMetaDB=await openMarketDB();
+  const staleMetaTx=staleMetaDB.transaction(["seriesMeta"],"readwrite");
+  const staleMetaReq=staleMetaTx.objectStore("seriesMeta").get(seeded.key);
+  staleMetaReq.onsuccess=()=>staleMetaTx.objectStore("seriesMeta").put({...staleMetaReq.result,updatedAt:Date.now()-120000});
+  await new Promise((resolve,reject)=>{staleMetaTx.oncomplete=resolve;staleMetaTx.onerror=staleMetaTx.onabort=()=>reject(staleMetaTx.error)});
+  staleMetaDB.close();
+  const latestRequestsBeforeRestart=latestRequests;
+  const restartEventOffset=events.length;
   await system.start();
-  assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
-  assert.equal(updated.length,callbacksAfterFirstRun,"a no-op restart must not trigger EMA refresh callbacks");
-  assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every completed series must re-verify its current EMA cache on each full scan");
+  assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
+  assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
+  const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
+  assert.equal(restartScanned.size,5,"all five series must be fully scanned or explicitly deferred for independent boundary confirmation on restart");
+  assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
+  assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
   await system.start();
-  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"unchanged full-history scans must still verify the current EMA cache without rewriting valid EMA rows");
+  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every patrol must still independently verify EMA after inspecting local history");
+  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
+  const thirtyMinuteAgo=Date.now()-31*60*1000;
+  const timedAuditDB=await openMarketDB();
+  const timedAuditTx=timedAuditDB.transaction(["seriesMeta"],"readwrite");
+  const timedAuditReq=timedAuditTx.objectStore("seriesMeta").get(seeded.key);
+  timedAuditReq.onsuccess=()=>timedAuditTx.objectStore("seriesMeta").put({...timedAuditReq.result,fullHistoryGateVerifiedAt:thirtyMinuteAgo});
+  await new Promise((resolve,reject)=>{timedAuditTx.oncomplete=resolve;timedAuditTx.onerror=timedAuditTx.onabort=()=>reject(timedAuditTx.error)});
+  timedAuditDB.close();
+  await system.start();
+  assert.ok((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt>thirtyMinuteAgo,"full Gate source audit must run again once the 30-minute interval expires");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
@@ -155,6 +194,7 @@ test("2H completed state is revoked until the 1H source is fully verified", asyn
    assert.equal(task.status,"pending","2H must not remain completed while 1H source is incomplete");
    assert.equal(meta.historyComplete,false,"2H market metadata must also be marked incomplete");
    assert.ok(events.some(event=>event.status==="backfill-two-hour-source-check"&&event.verificationStatus==="source-incomplete"));
+   assert.ok(task.nextRetryAt>Date.now(),"2H source-incomplete state must schedule an automatic retry instead of remaining pending indefinitely");
   }finally{back.close();market.close()}
  }finally{system.destroy()}
 });
@@ -328,7 +368,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
 });
 
 
-test("failed tasks revalidate local cache before honoring retry backoff", async()=>{
+test("failed tasks are attempted on every full scan regardless of retry backoff", async()=>{
  const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
  const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
  await clearMarketSeries(market,[completeKey,deferredKey]);
@@ -348,16 +388,16 @@ test("failed tasks revalidate local cache before honoring retry backoff", async(
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  try{
   await system.start();
-  assert.ok(events.some(event=>event.status==="backfill-series-skipped"&&event.timeframe==="4H"),"a previously failed task with a verified complete local cache must be promoted to completed");
-  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="4H"));
-  assert.ok(events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="8H"),"an incomplete failed cache must still respect its retry backoff");
-  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=8h")),"verified or deferred series must not issue redundant Gate history requests");
+  assert.ok(!events.some(event=>event.status==="backfill-series-skipped"),"failed or completed local task state must never bypass a fresh Gate scan");
+  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"),"retry backoff must not suppress an explicit full scan");
+  assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed tasks must retry Gate requests immediately on the new scan");
+  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,4,"four independently fetchable series remain failed; 2H correctly defers until its 1H source is complete");
   assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
   backDB.close();
-  assert.equal(task.status,"completed");
-  assert.equal(task.nextRetryAt,0);
+  assert.equal(task.status,"failed","a Gate request failure must not be mistaken for a completed history scan");
+  assert.ok(task.nextRetryAt>Date.now(),"a failed Gate request retains automatic retry scheduling");
  }finally{system.destroy();globalThis.fetch=oldFetch}
 });
 
@@ -372,7 +412,7 @@ test("saved history cursor is advisory and reconciles to the actual local oldest
 });
 
 
-test("one local cache-check failure is isolated to its series and does not abort the full patrol", async()=>{
+test("one local cache read failure is isolated to its series and does not abort the full patrol", async()=>{
  const contract="FAULT_USDT",events=[],market=await openMarketDB(),back=await openBackfillDB();
  const tasks=["1H","2H","4H","8H","D"].map(timeframe=>{
   const key="gate-usdt:"+contract+":"+timeframe;
@@ -395,12 +435,13 @@ test("one local cache-check failure is isolated to its series and does not abort
  const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
   await system.start();
-  assert.equal(injected,2,"the local cache read fault must affect both the initial cache check and retry-backoff inspection");
-  assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,1);
-  assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,1);
+  assert.equal(injected,2,"the local cache read fault must be isolated to its series during the direct scan and the independent 2H source audit");
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,0);
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,0);
+  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,5,"each series failure must be recorded independently without aborting the patrol");
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5),"the complete patrol must finish despite one cache-check failure");
   assert.equal(events.filter(event=>event.status==="backfill-engine-failed").length,0,"a per-series cache failure must not become an engine failure");
-  assert.ok(events.filter(event=>event.status==="backfill-series-deferred").length>=4,"remaining failed series must be inspected and deferred independently");
+  assert.ok(events.filter(event=>event.status==="backfill-series-failed").length>=4,"remaining failed series must be attempted independently");
  }finally{
   system.destroy();
   IDBIndex.prototype.getAll=originalGetAll;
