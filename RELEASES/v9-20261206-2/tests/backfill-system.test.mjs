@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, isVerifiedHistoryBoundary } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps } from "../kline/backfill/v9-backfill-system.js";
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
@@ -19,6 +19,47 @@ test("historical completion requires a series-bound proof anchored to the actual
  assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
 });
 const candle = (t, close=101) => [t, 5, close, close+2, close-2, close-1];
+test("sparse historical Gate response is repaired by fetching the exact missing candle", async()=>{
+ const start=Date.UTC(2026,11,1)/1000,rows=[
+  {t:start,o:100,h:103,l:99,c:101,v:5},
+  {t:start+3600,o:101,h:104,l:100,c:102,v:6},
+  {t:start+10800,o:103,h:106,l:102,c:105,v:8}
+ ];
+ const requested=[];
+ const result=await repairSparseRangeGaps(rows,"1H",start,start+10800,async timestamp=>{
+  requested.push(timestamp);
+  return [{t:timestamp,o:102,h:105,l:101,c:103,v:7}];
+ });
+ assert.deepEqual(requested,[start+7200]);
+ assert.deepEqual(result.map(row=>row.t),[start,start+3600,start+7200,start+10800]);
+});
+test("an empty single-candle Gate page is recovered from a wider aligned history window", async()=>{
+ const oldFetch=globalThis.fetch,target=Date.UTC(2026,11,1)/1000+10*8*hour,requests=[];
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+  requests.push({from,to});
+  if(to-from+1<=8*hour)return response([]);
+  return response([candle(target-8*hour),candle(target),candle(target+8*hour)]);
+ };
+ try{
+  const result=await fetchRange("SIM_USDT","8H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:8H");
+  assert.deepEqual(result.map(row=>row.t),[target],"only the exact missing candle may be merged from the wider response");
+  assert.ok(requests.some(range=>range.to-range.from+1>8*hour),"targeted recovery must query neighboring history rather than repeat the empty one-candle request");
+ }finally{globalThis.fetch=oldFetch}
+});
+
+test("sparse historical gap recovery fails closed when Gate cannot supply the candle", async()=>{
+ const start=Date.UTC(2026,11,1)/1000,rows=[
+  {t:start,o:100,h:103,l:99,c:101,v:5},
+  {t:start+7200,o:102,h:105,l:101,c:103,v:7}
+ ];
+ let attempts=0;
+ await assert.rejects(
+  repairSparseRangeGaps(rows,"1H",start,start+7200,async()=>{attempts++;return []}),
+  /Gate historical candle unavailable/
+ );
+ assert.equal(attempts,2,"only two targeted attempts are made after the normal page retries");
+});
 const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
 async function openMarketDB(){
  return new Promise((resolve,reject)=>{
@@ -78,6 +119,45 @@ async function seed(){
 async function readOne(store,key){
  const db=await openMarketDB();return new Promise((resolve,reject)=>{const tx=db.transaction([store],"readonly"),req=tx.objectStore(store).get(key);req.onsuccess=()=>{const value=req.result||null;db.close();resolve(value)};req.onerror=()=>{db.close();reject(req.error)}});
 }
+
+
+test("interrupted routine revalidation preserves an existing verified history state", async()=>{
+ const contract="SIM_USDT",key="gate-usdt:"+contract+":1H",now=Date.now(),t=expectedLatestCandleTimestamp("1H",now);
+ const firstVerifiedAt=now-60000,probeFrom=Math.max(0,t-100*hour),probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-100*hour+1);
+ const proof={version:2,seriesKey:key,timeframe:"1H",oldestTimestamp:t,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:probeFrom,to:t-1},{from:probe2From,to:probe2To}],emptyWindows:2};
+ const market=await openMarketDB();
+ await clearMarketSeries(market,[key]);
+ const tx=market.transaction(["candleRows","seriesMeta"],"readwrite");
+ tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:100,h:103,l:99,c:101,v:5});
+ tx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",candleCount:1,oldestTimestamp:t,newestTimestamp:t,fullHistoryGateVerifiedAt:now,requestStatus:"history-complete-verified"});
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
+ market.close();
+ const enteredResolvers=[],rejectors=[];
+ const entered=new Promise(resolve=>enteredResolvers.push(resolve));
+ const system=createV9BackfillSystem({
+  instruments:[{symbol:"SIM",gateContract:contract}],
+  isHidden:()=>false,
+  verifySeries:()=>new Promise((_,reject)=>{rejectors.push(reject);enteredResolvers[0]?.()}),
+  onState:()=>{}
+ });
+ const oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>response([]);
+ try{
+  const running=system.start();
+  await Promise.race([entered,new Promise((_,reject)=>setTimeout(()=>reject(new Error("verified series did not reach EMA handoff")),5000))]);
+  system.suspend();
+  for(const reject of rejectors)reject(new Error("simulated page suspension during routine verification"));
+  await running;
+  const meta=await readOne("seriesMeta",key);
+  assert.equal(meta.historyComplete,true,"a previously verified history series must not be downgraded by an interrupted routine scan");
+  assert.equal(meta.latestGapStatus,"clear","routine scan interruption must preserve the last verified latest-gap state");
+  assert.equal(meta.historyBoundaryReached,true,"the valid historical boundary proof must remain intact");
+ }finally{
+  system.destroy();
+  globalThis.fetch=oldFetch;
+ }
+});
+
 
 
 test("backfill exposes only the independent historical lifecycle", () => {
@@ -152,7 +232,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
   assert.equal(restartScanned.size,5,"all five series must be fully scanned or explicitly deferred for independent boundary confirmation on restart");
-  assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
+  assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks: "+JSON.stringify(updated.slice(callbacksAfterFirstRun)));
   assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
   await system.start();
@@ -446,5 +526,31 @@ test("one local cache read failure is isolated to its series and does not abort 
   system.destroy();
   IDBIndex.prototype.getAll=originalGetAll;
   globalThis.fetch=originalFetch;
+ }
+});
+
+
+test("failed Gate requests reconcile EMA from the persisted partial K-line series", async () => {
+ const oldFetch=globalThis.fetch,events=[],handoffs=[];
+ // A transport failure exercises the worker catch/recovery path for every timeframe.
+ // Empty historical pages can instead enter the separate two-round boundary-confirmation path.
+ globalThis.fetch=async()=>{throw new Error("synthetic Gate transport failure")};
+ const system=createV9BackfillSystem({
+  instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],
+  isHidden:()=>false,
+  onSeriesUpdated:async detail=>{handoffs.push(detail);return {emaUpdated:true,emaVerified:true}},
+  onState:event=>events.push(event)
+ });
+ try{
+  await system.start();
+  const failed=events.filter(event=>event.status==="backfill-series-failed"&&!event.retryPending);
+  assert.ok(failed.length>=4,"each independently failing Gate worker path must record its transport failure");
+  const failureRecoveries=handoffs.filter(item=>item.reason==="backfill-failure-ema-recovery");
+  assert.equal(failureRecoveries.length,failed.length,"every worker exception must trigger EMA recovery from persisted rows");
+  assert.ok(failureRecoveries.every(item=>item.key&&item.timeframe),"each recovery handoff must identify its exact series");
+  assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5));
+ }finally{
+  system.destroy();
+  globalThis.fetch=oldFetch;
  }
 });
