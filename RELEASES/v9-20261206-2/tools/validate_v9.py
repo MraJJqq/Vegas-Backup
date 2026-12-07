@@ -208,8 +208,8 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-6"
-APP_UPDATE_VERSION = "v9-20261206-8"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-14"
+APP_UPDATE_VERSION = "v9-20261207-02"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -230,6 +230,9 @@ if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in runtime_source:
     fail("Gate K-line controller import cache version is not refreshed")
+backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
+    fail("backfill engine imports a stale Gate K-line controller module")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
 pause_controller = (ROOT / "modules/kline-rotation-pause.js").read_text(encoding="utf-8")
@@ -267,8 +270,11 @@ if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYA
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
     fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
-if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in backfill:
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
+series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
+if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
+    fail("K-line series mutations must use the current cross-tab lease coordinator with same-tab fallback when cross-tab storage is unavailable")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:

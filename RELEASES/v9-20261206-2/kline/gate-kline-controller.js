@@ -1,6 +1,7 @@
+import { isValidHistoryBoundaryProof } from "./history-boundary-proof.js?v=v9-history-proof-20261206-1";
 import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v9-local-kline-20261202-3";
 import { withKlineSeriesLock } from "./series-coordinator.js";
-import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
+import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=4;
 let storageCheckAt=0;
 const INTERVALS=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
@@ -63,12 +64,8 @@ export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
 }
 export function isHistoryCacheConsistent(meta,rows,tf){
  if(!meta||meta.historyBoundaryReached!==true)return true;
- const valid=normalize(rows,tf),proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
- const proofValid=meta.historyBoundaryStatus===proof?.method&&proof?.seriesKey===meta.id&&proof?.timeframe===tf&&proof?.oldestTimestamp===(valid[0]?.t??null)&&
-  (proof?.method==="epoch-floor-reached"?proof.version===1&&proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
-   proof?.method==="gate-api-empty-multi-window-confirmed"&&proof.version===2&&proof.confirmationRounds===2&&Number.isFinite(proof.firstVerifiedAt)&&proof.firstVerifiedAt>0&&proof.firstVerifiedAt<proof.verifiedAt&&proof.verifiedAt-proof.firstVerifiedAt>=30000&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
-   Number.isSafeInteger(windows[0]?.from)&&Number.isSafeInteger(windows[0]?.to)&&Number.isSafeInteger(windows[1]?.from)&&Number.isSafeInteger(windows[1]?.to)&&
-   windows[0].from>=0&&windows[0].to===proof.oldestTimestamp-1&&windows[1].from>=0&&windows[1].to===windows[0].from-1);
+ const valid=normalize(rows,tf),proof=meta.historyBoundaryProof;
+ const proofValid=isValidHistoryBoundaryProof(proof,{key:meta.id,timeframe:tf,oldestTimestamp:valid[0]?.t??null,status:meta.historyBoundaryStatus});
  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
 }
 export function areCandleSeriesEqual(actualRows,expectedRows,tf){
@@ -129,7 +126,7 @@ export function inspectCandleCacheIntegrity(rawRows=[],legacyRows=[],meta=null,t
  const countMismatch=has("candleCount")&&meta.candleCount!==rows.length;
  const oldest=rows[0]?.t??null,newest=rows.at(-1)?.t??null;
  const boundsMismatch=(has("oldestTimestamp")&&meta.oldestTimestamp!==oldest)||(has("newestTimestamp")&&meta.newestTimestamp!==newest);
- const missingMetadata=rows.length>0&&(!meta||!["candleCount","oldestTimestamp","newestTimestamp"].some(has));
+ const missingMetadata=rows.length>0&&(!meta||!["candleCount","oldestTimestamp","newestTimestamp"].every(has));
  const boundaryMismatch=meta?.historyBoundaryReached===true&&requireBoundaryProof&&(!meta.historyBoundaryProof||!isHistoryCacheConsistent(meta,rows,tf));
  if(countMismatch)issues.push("metadata-count-mismatch");
  if(boundsMismatch)issues.push("metadata-bounds-mismatch");
@@ -256,33 +253,10 @@ async function readEmaSeries(key,rows,db){
  });
 }
 async function verifyLatestEma(key,rows,db){
- if(!Array.isArray(rows)||!rows.length||!db)return false;
- const last=rows[rows.length-1],tf=key.slice(key.lastIndexOf(":")+1),closedCount=rows.filter(row=>isClosedCandle(row,tf)).length,signature=emaSourceSignature(rows);
- return new Promise(resolve=>{
-  let tx,metaReady=false,rowReady=false,countReady=false,meta=null,record=null,recordCount=0,finished=false;
-  const done=()=>{
-   if(finished||!metaReady||!rowReady||!countReady)return;
-   finished=true;
-   if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||meta.candleCount!==rows.length||
-      meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==last.t||
-      meta.newestClose!==last.c||!sameCandleSnapshot(meta.newestCandleSnapshot,last)||meta.sourceSignature!==signature||meta.closedSourceSignature!==closedEmaSourceSignature(rows,tf)||recordCount!==rows.length||
-      !record||record.id!==key+"|"+last.t||record.series!==key||
-      record.t!==last.t||record.sourceClose!==last.c){resolve(false);return}
-   for(const period of EMA_PERIODS){
-    const value=record["e"+period];
-    if(closedCount>=period?!(Number.isFinite(value)&&value>0):value!==null){resolve(false);return}
-   }
-   resolve(true);
-  };
-  try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(false);return}
-  const metaReq=tx.objectStore(META_STORE).get("ema|"+key);
-  const emaStore=tx.objectStore(EMA_STORE),rowReq=emaStore.get(key+"|"+last.t),countReq=emaStore.index("series").count(key);
-  metaReq.onsuccess=()=>{meta=metaReq.result||null;metaReady=true;done()};
-  rowReq.onsuccess=()=>{record=rowReq.result||null;rowReady=true;done()};
-  countReq.onsuccess=()=>{recordCount=countReq.result||0;countReady=true;done()};
-  metaReq.onerror=rowReq.onerror=countReq.onerror=()=>{if(!finished){finished=true;resolve(false)}};
-  tx.onerror=tx.onabort=()=>{if(!finished){finished=true;resolve(false)}};
- });
+ if(!Array.isArray(rows)||!rows.length||!db)return null;
+ // Validate every persisted EMA row and metadata field against a fresh calculation
+ // from closed candles; a valid-looking latest value is not sufficient.
+ return readEmaSeries(key,rows,db);
 }
 async function updateLatestEma(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
@@ -362,9 +336,18 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
     const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
-    const result=full?await ensureEmaSeries(key,sourceRows,db):await updateLatestEma(key,sourceRows,db);
+    let result=full?await ensureEmaSeries(key,sourceRows,db):await updateLatestEma(key,sourceRows,db);
     if(result===false)throw new Error("EMA cache update was not persisted");
-    return result;
+    // Independently verify the entire persisted series. If an incremental prior value
+    // was corrupt, rebuild all periods from the closed-candle source before returning.
+    let verified=await readEmaSeries(key,sourceRows,db);
+    if(!verified&&!full){
+     result=await ensureEmaSeries(key,sourceRows,db);
+     if(result===false)throw new Error("EMA full rebuild was not persisted");
+     verified=await readEmaSeries(key,sourceRows,db);
+    }
+    if(!verified)throw new Error("EMA full-series independent verification failed");
+    return true;
    }catch(error){
     markDBUnavailable(error);
     onState({status:"ema-cache-write-failed",key,error:String(error?.message||error),repairRequired:true});
@@ -478,7 +461,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      savedMeta={...savedMeta,cacheIntegrityStatus:"empty",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now()};
     }
     if(legacy||integrity.mismatch||!meta&&persistedRows.length||(meta?.cacheIntegrityStatus!=="verified"||meta?.structureVerified!==true||!Array.isArray(meta?.cacheIntegrityIssues)||meta.cacheIntegrityIssues.length>0)&&persistedRows.length)metaStore.put(savedMeta);
-    result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues};
+    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues};
     if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key);if(integrity.mismatch)memoryCacheIncomplete.add(key)}
    };
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};
@@ -545,7 +528,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let pending=rows.length,metadataStarted=false;
     const finishRows=()=>{if(pending||metadataStarted||failed)return;metadataStarted=true;
      const idx=rowsStore.index("series"),cr=idx.count(key),fr=idx.openCursor(IDBKeyRange.only(key),"next"),rr=idx.openCursor(IDBKeyRange.only(key),"prev");let count,first,last,cd=false,fd=false,rd=false;
-     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",sameBoundary=previous.historyBoundaryReached===true&&previous.historyBoundaryProof?.version===1&&previous.historyBoundaryProof?.seriesKey===key&&previous.historyBoundaryProof?.timeframe===tf&&previous.historyBoundaryProof?.oldestTimestamp===(first?.value?.t??null)&&previous.oldestTimestamp===(first?.value?.t??null),boundary=!invalidateHistory&&(enableHistoryBackfill?(done===true||previous.historyBoundaryReached===true):sameBoundary),proof=boundary&&sameBoundary?previous.historyBoundaryProof:null,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?previous.historyBoundaryStatus:"not-yet-confirmed",historyBoundaryProof:proof,latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",cacheIntegrityStatus:"pending",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:null})};
+     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",priorProof=previous.historyBoundaryProof,proofWindows=priorProof?.probeWindows,sameBoundary=previous.historyBoundaryReached===true&&isValidHistoryBoundaryProof(priorProof,{key,timeframe:tf,oldestTimestamp:first?.value?.t??null,status:previous.historyBoundaryStatus})&&previous.oldestTimestamp===(first?.value?.t??null),boundary=!invalidateHistory&&(enableHistoryBackfill?(done===true||previous.historyBoundaryReached===true):sameBoundary),proof=boundary&&sameBoundary?previous.historyBoundaryProof:null,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?previous.historyBoundaryStatus:"not-yet-confirmed",historyBoundaryProof:proof,latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",cacheIntegrityStatus:"pending",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:null})};
      cr.onsuccess=()=>{count=cr.result;cd=true;save()};fr.onsuccess=()=>{first=fr.result;fd=true;save()};rr.onsuccess=()=>{last=rr.result;rd=true;save()};cr.onerror=fr.onerror=rr.onerror=()=>fail(new Error("IndexedDB cache index update failed"));
     };
     if(!pending)finishRows();
@@ -596,7 +579,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;if(!emaValues)emaValues=Object.fromEntries([...calculateEmaRows(rows,tf)].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]));w.setCandles?.(displayRows,{preserveViewport});if(live.length)w.setVegasEmaCandles?.(rows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows,emaValues);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;if(!emaValues||typeof emaValues!=="object"||Array.isArray(emaValues))emaValues=Object.fromEntries([...calculateEmaRows(rows,tf)].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]));w.setCandles?.(displayRows,{preserveViewport});if(live.length)w.setVegasEmaCandles?.(rows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows,emaValues);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
@@ -790,7 +773,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    await Promise.all(Array.from({length:concurrency},()=>worker()));
    pendingHistory=plan.some(task=>!completed.has(task.key)&&!failed.has(task.key));
-   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
+   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,failedSeries:[...failed.entries()].map(([key,error])=>({key,error})),interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
   }finally{
    queueRunning=false;
    if(queueRestartRequested&&canWork()){queueRestartRequested=false;void runHistoryQueue()}
@@ -803,7 +786,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
  }
  function startHistoryQueue(forceLatest=false){if(!enableHistoryBackfill||stopped||paused||isHidden())return;if(forceLatest){forceLatestSweep=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}}if(queueRunning){if(forceLatest)queueRestartRequested=true;return;}void restoreRepairTasks().catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)})).finally(()=>{if(!stopped&&!paused&&!isHidden())void runHistoryQueue()})}
- async function updateLatest(c,tf,token,force=false){
+ async function updateLatest(c,tf,token,force=false,initialSnapshot=null){
   const key=keyOf(c,tf),last=latestCheckedAt.get(key)||0;
   // A full-history task owns this series; forced foreground refresh waits rather than racing it.
   if(backfillJobs.has(key)&&!force)return true;
@@ -814,7 +797,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!force&&Date.now()-last<60000)return true;
   if(latestJobs.has(key))return latestJobs.get(key);
   const job=(async()=>{
-   const cached=await read(key);if(!canWork())return false;
+   const cached=initialSnapshot||await read(key);if(!canWork())return false;
    const freshRows=await latest(c,cached.candles?.length?3:PAGE,tf);if(!freshRows.length)throw new Error("Latest market data request returned empty");if(!canWork())return false;
    // Re-read after REST returns because WebSocket rows may have been persisted while the request was in flight.
    const latestPersisted=await read(key),base=merge(isActive(c,tf)?candles:cached.candles,latestPersisted.candles);
@@ -838,7 +821,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       throw new Error("Persisted latest K-line verification failed");
      }
      const emaUpdated=await updateEmaCache(key,persistedRows);
-     const db=await getDB(),verifiedEma=db?await verifyLatestEma(key,persistedRows,db):false;
+     const db=await getDB(),verifiedEma=db?await verifyLatestEma(key,persistedRows,db):null;
      if(!emaUpdated||!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
      if(isActive(c,tf)&&current(token)){
       candles=persistedRows;loadedKey=key;complete=persisted.historyComplete===true;
@@ -872,7 +855,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      onState({symbol,contract:c,timeframe:tf,count:repaired.length,status:"latest-gap-repaired",cacheMode:"memory",durable:false,emaVerified:false,repairPending:true});
      return true;
     }
-    const emaDB=await getDB(),verifiedEma=emaDB?await verifyLatestEma(key,repaired,emaDB):false;
+    const emaDB=await getDB(),verifiedEma=emaDB?await verifyLatestEma(key,repaired,emaDB):null;
     if(!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
     if(isActive(c,tf)&&current(token))render(repaired,token,tf,verifiedEma);
     let clearedLatestTask=false;
@@ -940,8 +923,18 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
+ async function createLocalInventory(){
+  const plan=buildPatrolPlan(instruments,symbol,timeframe),inventory=new Map();
+  for(let offset=0;offset<plan.length;offset+=8){
+   if(!canWork())throw new Error("Local K-line inventory interrupted");
+   const batch=plan.slice(offset,offset+8),snapshots=await Promise.all(batch.map(task=>read(task.key)));
+   for(let i=0;i<batch.length;i++)inventory.set(batch[i].key,snapshots[i]);
+  }
+  onState({status:"local-cache-inventory-ready",total:plan.length,readSeries:inventory.size,deviceLocal:true});
+  return inventory;
+ }
  let allSeriesRefreshPromise=null,refreshAllRequested=false,latestPatrolOffset=0;
- async function refreshAll(){
+ async function refreshAll(inventory=null){
   if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
   if(allSeriesRefreshPromise){refreshAllRequested=true;return allSeriesRefreshPromise;}
   const basePlan=buildPatrolPlan(instruments,symbol,timeframe),offset=basePlan.length?latestPatrolOffset%basePlan.length:0;
@@ -954,7 +947,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const taskIndex=cursor++,task=plan[taskIndex];
      let ok=false;
      try{
-      ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true);
+      ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true,inventory?.get(task.key)||null);
      }catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
      if(ok)updated++;else failed++;
      if(canWork()){processed++;finishedIndexes.add(taskIndex)}
@@ -1017,16 +1010,19 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    for(const period of EMA_PERIODS){
     let invalid=0;
     for(let i=0;i<rows.length;i++){
-     const record=emaByTime.get(rows[i].t),value=record?.["e"+period],closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1,shouldExist=closedIndex>=period-1;
-     if(!record||record.sourceClose!==rows[i].c||(shouldExist?!(Number.isFinite(value)&&value>0):value!==null))invalid++;
+     const candle=rows[i],record=emaByTime.get(candle.t),value=record?.["e"+period],closedIndex=isClosedCandle(candle,task.timeframe)?i:i-1,shouldExist=closedIndex>=period-1;
+     if(!record||record.id!==task.key+"|"+candle.t||record.series!==task.key||record.t!==candle.t||record.sourceClose!==candle.c||
+        (shouldExist?!(Number.isFinite(value)&&value>0):value!==null))invalid++;
     }
     emaErrors[String(period)]=invalid;
    }
-   const emaSignatureMatches=!!emaMeta&&emaMeta.version===EMA_VERSION&&emaMeta.candleCount===rows.length&&
+   const emaSignatureMatches=!!emaMeta&&emaMeta.version===EMA_VERSION&&emaMeta.valid===true&&emaMeta.candleCount===rows.length&&
     emaMeta.oldestTimestamp===(rows[0]?.t??null)&&emaMeta.newestTimestamp===(rows.at(-1)?.t??null)&&
-    emaMeta.newestClose===(rows.at(-1)?.c??null)&&emaMeta.sourceSignature===emaSourceSignature(rows);
+    emaMeta.newestClose===(rows.at(-1)?.c??null)&&sameCandleSnapshot(emaMeta.newestCandleSnapshot,rows.at(-1))&&
+    emaMeta.sourceSignature===emaSourceSignature(rows)&&emaMeta.closedSourceSignature===closedEmaSourceSignature(rows,task.timeframe);
+   // Detect every independent recalculation mismatch, not only invalid/missing latest values.
    const recalculatedEma=calculateEmaRows(rows,task.timeframe);
-   for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i];if(!Number.isFinite(target)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
+   for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i],closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1;if(!Number.isFinite(target)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
    const emaVerified=emaSignatureMatches&&emaRows.length===rows.length&&Object.values(emaErrors).every(count=>count===0);
    const metaCountMatches=!!meta&&meta.candleCount===rows.length;
    const metaBoundsMatch=!!meta&&meta.oldestTimestamp===(rows[0]?.t??null)&&meta.newestTimestamp===(rows.at(-1)?.t??null);
@@ -1091,5 +1087,5 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,refresh,refreshAll,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
+ return Object.freeze({select,refresh,createLocalInventory,refreshAll,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
 }

@@ -28,4 +28,4 @@ The root-level `.github/workflows/pages.yml` publishes `RELEASES/v9-20261206-2/`
 - No runtime import or asset path points to the V9 repository.
 - `ARCHIVE/FILE-MANIFEST.txt` records the preserved baseline, current release, and retained backup-only files.
 
-Latest upstream release: `MraJJqq/V9@ca9d06799a59d6835582335a00ad6d4a53b4e88c`.
+Latest upstream release: `MraJJqq/V9@fb8a9fee33587f7815ba665535d6518fb0774cf4`.

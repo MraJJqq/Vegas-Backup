@@ -1,6 +1,7 @@
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-5";
+import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-14";
 import { withKlineSeriesLock } from "../series-coordinator.js";
-import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
+import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -53,15 +54,72 @@ function assertCoverage(rows,tf,from,to){
  const first=Math.ceil((from-off)/step)*step+off;
  for(let t=first;t<=to;t+=step)if(!present.has(t))throw new Error("Gate range incomplete at "+t);
 }
-async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
+async function requestRangePage(contract,tf,from,to,signal,seriesKey){
+ let rows=[];
+ for(let attempt=0;attempt<3;attempt++){
+  rows=normalize(await request(urlFor(contract,tf,from,to),signal,"history",seriesKey),tf);
+  if(rows.length)return rows;
+  if(attempt<2)await new Promise((resolve,reject)=>{
+   if(signal?.aborted){reject(new Error("Gate range retry aborted"));return}
+   const timer=setTimeout(done,400*(attempt+1));
+   function done(){signal?.removeEventListener("abort",cancel);resolve()}
+   function cancel(){clearTimeout(timer);signal?.removeEventListener("abort",cancel);reject(new Error("Gate range retry aborted"))}
+   signal?.addEventListener("abort",cancel,{once:true});
+  });
+ }
+ return rows;
+}
+export async function fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey){
+ const step=STEP[tf];
+ if(!step||!Number.isSafeInteger(timestamp))throw new TypeError("Invalid targeted Gate candle request");
+ // A one-candle from/to query can return an empty page even when the candle
+ // is present in the exchange history. Probe a wider aligned window, then
+ // accept only the exact requested timestamp.
+ if(tf==="2H"){
+  const from=Math.max(0,timestamp-2*STEP["2H"]),to=timestamp+3*STEP["2H"]-1,hourly=[];
+  for(const window of twoHourRangeWindows(from,to)){
+   hourly.push(...await requestRangePage(contract,"1H",window.from,window.to,signal,seriesKey));
+  }
+  return aggregateComplete2H(hourly).filter(row=>row.t===timestamp);
+ }
+ const from=Math.max(offset(tf),timestamp-2*step),to=timestamp+3*step-1;
+ return (await requestRangePage(contract,tf,from,to,signal,seriesKey)).filter(row=>row.t===timestamp);
+}
+export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
+ let result=merge(rows);
+ const missing=findMissingRangeTimestamps(result,tf,from,to,21);
+ if(!missing.missingCount)return result;
+ if(missing.missingCount>20)throw new Error("Gate range incomplete: "+missing.missingCount+" candles missing; sparse targeted recovery limit is 20; first="+missing.samples[0]);
+ if(typeof fetchMissing!=="function")throw new TypeError("Sparse gap recovery requires a Gate fetch function");
+ for(const timestamp of missing.samples){
+  let recovered=false;
+  for(let attempt=0;attempt<2&&!recovered;attempt++){
+   const patch=await fetchMissing(timestamp);
+   result=merge(result,patch);
+   recovered=result.some(row=>row.t===timestamp);
+  }
+  if(!recovered)throw new Error("Gate historical candle unavailable after targeted retries at "+timestamp);
+ }
+ return result;
+}
+export async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
-  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal,"history",seriesKey),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
+  for(const w of twoHourRangeWindows(from,to)){const hourly=await requestRangePage(contract,"1H",w.from,w.to,signal,seriesKey);const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
-  while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal,"history",seriesKey),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
+  while(cursor<=to){
+   const end=Math.min(to,cursor+(PAGE-1)*step),part=await requestRangePage(contract,tf,cursor,end,signal,seriesKey);
+   if(!part.length){
+    const recovered=await repairSparseRangeGaps([],tf,cursor,end,timestamp=>fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey));
+    if(!recovered.length)throw new Error("Gate history gap could not be filled after targeted recovery at "+cursor);
+    rows.push(...recovered);cursor=end+step;continue;
+   }
+   rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next;
+  }
  }
- const result=merge(rows);assertCoverage(result,tf,from,to);return result;
+ const result=await repairSparseRangeGaps(rows,tf,from,to,timestamp=>fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey));
+ assertCoverage(result,tf,from,to);return result;
 }
 async function stageAndMergeUnlocked(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=false){
  const valid=normalize(rows,tf);
@@ -165,21 +223,9 @@ function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",st
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  const proof=meta?.historyBoundaryProof;
- if(meta?.historyBoundaryReached!==true||!proof||(proof.version!==1&&proof.version!==2)||meta.historyBoundaryStatus!==proof.method)return false;
- if(key!==null&&proof.seriesKey!==key)return false;
- if(tf!==null&&proof.timeframe!==tf)return false;
- if(!STEP[proof.timeframe])return false;
- if(!Number.isSafeInteger(proof.oldestTimestamp)||proof.oldestTimestamp<=0||!Number.isFinite(proof.verifiedAt)||proof.verifiedAt<=0)return false;
- if(proof.method==="epoch-floor-reached"){
-  if(proof.version!==1||proof.emptyWindows!==0||proof.oldestTimestamp>offset(proof.timeframe)||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==0)return false;
- }else if(proof.method==="gate-api-empty-multi-window-confirmed"){
-  if(proof.version!==2||proof.confirmationRounds!==2||!Number.isFinite(proof.firstVerifiedAt)||proof.firstVerifiedAt<=0||proof.firstVerifiedAt>=proof.verifiedAt||proof.verifiedAt-proof.firstVerifiedAt<30000||proof.emptyWindows!==2||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==2)return false;
-  const [firstWindow,secondWindow]=proof.probeWindows;
-  if(!Number.isSafeInteger(firstWindow.from)||!Number.isSafeInteger(firstWindow.to)||!Number.isSafeInteger(secondWindow.from)||!Number.isSafeInteger(secondWindow.to)||
-   firstWindow.from<0||secondWindow.from<0||firstWindow.to!==proof.oldestTimestamp-1||secondWindow.to!==firstWindow.from-1||secondWindow.from>secondWindow.to)return false;
- }else return false;
+ if(meta?.historyBoundaryReached!==true||!proof)return false;
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
- return true;
+ return isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?proof.oldestTimestamp:null,status:meta?.historyBoundaryStatus});
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
@@ -216,7 +262,16 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     emit({status:"backfill-cursor-reconciled",symbol,contract,timeframe:tf,savedCursor:task.historyCursor,actualOldestTimestamp:rows[0].t});
     await writeTask(backDB,{...task,status:"running",historyCursor:rows[0].t,updatedAt:Date.now()});
    }
-  await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
+  const preserveVerifiedHistory=meta.historyComplete===true&&meta.latestGapStatus==="clear"&&
+   isVerifiedHistoryBoundary(meta,key,rows,tf)&&rows.length>0&&
+   rows.at(-1).t>=expectedLatestCandleTimestamp(tf)&&findCandleGaps(rows,tf).length===0;
+  // A routine full scan must not erase a still-valid completion proof merely
+  // because the page is suspended or Gate temporarily fails mid-audit.
+  // Structural damage and real gaps still invalidate the proof below.
+  await stageAndMerge(backDB,marketDB,key,tf,[],{
+   ...(preserveVerifiedHistory?{}:{historyComplete:false,latestGapStatus:"pending"}),
+   requestStatus:"backfill-running"
+  });
   // The update engine owns routine latest OHLCV refresh. Backfill only fetches a tail when this device lacks the expected latest candle.
   const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
   const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
@@ -361,7 +416,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   return {interrupted:true};
  }
 
- async function start(){
+ async function start(reason="scheduled"){
   if(!canSchedule()||running)return runPromise;
   
   paused=false;leaseLost=false;running=true;abort=new AbortController();
@@ -403,7 +458,14 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        emit({status:"backfill-series-completed",...result});
       }catch(error){
        if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
-       const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);
+       let message=String(error?.message||error);
+       // A partial backfill may have changed persisted candles and invalidated EMA
+       // before a later Gate page fails. Reconcile EMA from the persisted snapshot.
+       try{
+        const recovery=await onSeriesUpdated({contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"backfill-failure-ema-recovery"});
+        if(recovery?.emaUpdated===false||recovery?.emaVerified===false)message+="; EMA recovery did not verify";
+       }catch(recoveryError){message+="; EMA recovery failed: "+String(recoveryError?.message||recoveryError)}
+       const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
        failed.push(task.key);await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});
        emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message});
       }
@@ -431,7 +493,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled"){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch")rerunRequested=true;return runPromise}return start()}
+ function requestFullScan(reason="scheduled"){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch")rerunRequested=true;return runPromise}return start(reason)}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
@@ -440,7 +502,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }finally{db.close()}
  }
  function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
- function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
+ function resume(){if(stopped||isHidden())return Promise.resolve(false);paused=false;if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);return start("resume")}
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
  return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }

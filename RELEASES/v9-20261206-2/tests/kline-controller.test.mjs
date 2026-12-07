@@ -89,6 +89,8 @@ test("full cache inspection detects duplicate conflicts, gaps, invalid rows and 
  assert.ok(zero.issues.includes("metadata-count-mismatch"));
  const missing=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],null,"1H",key);
  assert.ok(missing.issues.includes("metadata-missing"));
+ const partial=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],{id:key,candleCount:1,oldestTimestamp:3600},"1H",key);
+ assert.ok(partial.issues.includes("metadata-missing"),"all three metadata fields are required; one surviving field is not sufficient");
  const wrongKey=inspectCandleCacheIntegrity([{id:"wrong",series:key,...first}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
  assert.ok(wrongKey.issues.includes("row-key-mismatch"));
  const invalid=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,t:3600,o:100,h:90,l:95,c:100,v:1}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
@@ -263,6 +265,96 @@ test("invalidates a completed-history marker when persisted candle count or boun
   assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);
   assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
+});
+
+test("preserves version-2 Gate history boundary proof during routine REST updates", async () => {
+  const contract = "SIM_V2_BOUNDARY_PRESERVE_USDT", key = "gate-usdt:" + contract + ":1H";
+  const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
+  const now = Date.now(), oldest = rows[0].t, oldFetch = globalThis.fetch;
+  const proof = {
+    version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+    method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000,
+    verifiedAt: now, confirmationRounds: 2,
+    probeWindows: [{ from: oldest - 7200, to: oldest - 1 }, { from: oldest - 14400, to: oldest - 7201 }],
+    emptyWindows: 2
+  };
+  const db = await openTestDB(), tx = db.transaction(["candleRows", "seriesMeta"], "readwrite");
+  for (const row of rows) tx.objectStore("candleRows").put({ id: key + "|" + row.t, series: key, ...row });
+  tx.objectStore("seriesMeta").put({
+    id: key, source: "Gate USDT perpetual", schemaVersion: 3, cacheMode: "indexeddb",
+    historyBoundaryReached: true, historyComplete: true, historyBoundaryStatus: proof.method,
+    historyBoundaryProof: proof, latestGapStatus: "clear", candleCount: rows.length,
+    oldestTimestamp: oldest, newestTimestamp: rows.at(-1).t
+  });
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
+  db.close();
+  globalThis.fetch = async () => response(rows);
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    await wait(controller.select("SIM_V2_BOUNDARY_PRESERVE", contract, "1H"));
+    const meta = await readStore("seriesMeta", key);
+    assert.equal(meta.historyBoundaryReached, true, "routine K-line refresh must retain the verified v2 history boundary");
+    assert.equal(meta.historyBoundaryStatus, proof.method);
+    assert.deepEqual(meta.historyBoundaryProof, proof);
+    assert.equal(meta.historyComplete, true, "latest verification must preserve completed full-history status");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("does not preserve malformed version-1 boundary proof during routine REST refresh", async () => {
+  const contract = "SIM_V1_BOUNDARY_REJECT_USDT", key = "gate-usdt:" + contract + ":1H";
+  const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
+  const oldest = rows[0].t, oldFetch = globalThis.fetch;
+  const invalidV1 = {
+    version: 1, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+    method: "epoch-floor-reached", verifiedAt: Date.now(), probeWindows: [], emptyWindows: 0
+  };
+  const db = await openTestDB(), tx = db.transaction(["candleRows", "seriesMeta"], "readwrite");
+  for (const row of rows) tx.objectStore("candleRows").put({ id: key + "|" + row.t, series: key, ...row });
+  tx.objectStore("seriesMeta").put({
+    id: key, source: "Gate USDT perpetual", schemaVersion: 3, cacheMode: "indexeddb",
+    historyBoundaryReached: true, historyComplete: true, historyBoundaryStatus: invalidV1.method,
+    historyBoundaryProof: invalidV1, latestGapStatus: "clear", candleCount: rows.length,
+    oldestTimestamp: oldest, newestTimestamp: rows.at(-1).t
+  });
+  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
+  db.close();
+  globalThis.fetch = async () => response(rows);
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    await wait(controller.select("SIM_V1_BOUNDARY_REJECT", contract, "1H"));
+    const meta = await readStore("seriesMeta", key);
+    assert.equal(meta.historyBoundaryReached, false, "invalid v1 proof must not keep the historical boundary marker");
+    assert.equal(meta.historyBoundaryProof, null, "invalid v1 proof must be discarded");
+    assert.equal(meta.historyComplete, false, "invalid v1 proof must not imply full history completion");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("rejects version-2 history boundary proofs with empty or reversed probe windows", () => {
+  const key = "gate-usdt:SIM_PROOF_WINDOW_USDT:1H", oldest = 10 * hour, now = Date.now();
+  const valid = {
+    id: key, historyBoundaryReached: true, historyBoundaryStatus: "gate-api-empty-multi-window-confirmed",
+    candleCount: 2, oldestTimestamp: oldest, newestTimestamp: oldest + hour,
+    historyBoundaryProof: {
+      version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+      method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000,
+      verifiedAt: now, confirmationRounds: 2, emptyWindows: 2,
+      probeWindows: [{ from: oldest - 7200, to: oldest - 1 }, { from: oldest - 14400, to: oldest - 7201 }]
+    }
+  };
+  const rows = [candle(oldest), candle(oldest + hour)];
+  assert.equal(isHistoryCacheConsistent(valid, rows, "1H"), true);
+  const reversedFirst = { ...valid, historyBoundaryProof: { ...valid.historyBoundaryProof,
+    probeWindows: [{ from: oldest, to: oldest - 1 }, valid.historyBoundaryProof.probeWindows[1]] } };
+  assert.equal(isHistoryCacheConsistent(reversedFirst, rows, "1H"), false);
+  const reversedSecond = { ...valid, historyBoundaryProof: { ...valid.historyBoundaryProof,
+    probeWindows: [valid.historyBoundaryProof.probeWindows[0], { from: oldest - 7200, to: oldest - 7201 }] } };
+  assert.equal(isHistoryCacheConsistent(reversedSecond, rows, "1H"), false);
 });
 
 test("persisted history verification compares every candle OHLCV value", () => {
@@ -672,7 +764,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   const prototype = Object.getPrototypeOf(db);
   const originalTransaction = prototype.transaction;
   prototype.transaction = function(storeNames, mode, ...options) {
-    if (mode === "readwrite") throw new Error("simulated IndexedDB transaction failure");
+    if (this.name === "vegas-v9-market-cache" && mode === "readwrite") throw new Error("simulated IndexedDB market-cache transaction failure");
     return originalTransaction.call(this, storeNames, mode, ...options);
   };
   db.close();
@@ -1048,7 +1140,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
     const url = new URL(String(input));
     const contract = url.searchParams.get("contract");
     const interval = url.searchParams.get("interval");
-    if (contract === instruments[0].gateContract && interval === "1h" && !url.searchParams.has("from") && !failedOnce) {
+    if (contract === instruments[0].gateContract && interval === "4h" && !url.searchParams.has("from") && !failedOnce) {
       failedOnce = true;
       return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
     }
@@ -1085,7 +1177,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
     assert.ok(result, "the patrol must finish after resume");
     assert.equal(result.total, 110);
     assert.equal(result.concurrency, 2);
-    assert.equal(result.completed, 109, JSON.stringify(result));
+    assert.equal(result.completed, 109, JSON.stringify({result,failedStates:states.filter(state=>/fail|error/i.test(state.status||""))}));
     assert.equal(result.failed, 1, JSON.stringify(result));
     assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
     assert.equal(controller.state.historyQueue.total, 110);

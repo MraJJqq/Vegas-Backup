@@ -3,9 +3,9 @@ import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261205-2";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261206-6";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261206-9";
-import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-4";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261206-14";
+import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261207-02";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-10";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261205-2";
 
 const lifecycle=createLifecycleScope();
@@ -214,4 +214,29 @@ function initializeCards(){
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
+if(new URLSearchParams(location.search).get("diagnostics")==="1"){
+ const button=document.createElement("button");
+ button.type="button";button.textContent="导出诊断 JSON";
+ Object.assign(button.style,{position:"fixed",right:"max(16px,env(safe-area-inset-right))",bottom:"max(20px,env(safe-area-inset-bottom))",zIndex:"99999",padding:"13px 18px",border:"1px solid rgba(255,255,255,.24)",borderRadius:"12px",background:"#17212b",color:"#fff",font:"600 14px system-ui",boxShadow:"0 4px 18px rgba(0,0,0,.35)"});
+ button.addEventListener("click",async()=>{
+  if(button.disabled)return;
+  button.disabled=true;const label=button.textContent;button.textContent="正在读取诊断数据…";
+  try{
+   const diagnostics=await window.V9Kline.exportDiagnostics();
+   const file=new File([JSON.stringify(diagnostics,null,2)],"V9-Kline-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".json",{type:"application/json"});
+   if(navigator.canShare?.({files:[file]})&&navigator.share){
+    await navigator.share({files:[file],title:"V9 K线诊断数据"});
+   }else{
+    const url=URL.createObjectURL(file),link=document.createElement("a");
+    link.href=url;link.download=file.name;link.style.display="none";document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+   }
+   button.textContent="诊断文件已生成";
+  }catch(error){
+   if(error?.name==="AbortError"){button.textContent=label;}
+   else{console.error("[VEGAS V9 diagnostics export]",error);button.textContent="导出失败，点击重试";}
+  }finally{button.disabled=false;}
+ });
+ document.body.append(button);
+}
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
