@@ -8,12 +8,13 @@ const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe
 const root = new URL("../", import.meta.url);
 const source = path => readFile(new URL(path, root), "utf8");
 
-test("resume reuses fresh local integrity proofs and preserves the persisted 24-hour Gate source audit", async () => {
+test("every backfill patrol scans local history and preserves the persisted 24-hour Gate source audit", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
   assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
-  assert.match(backfill, /if\(!forceFullScan&&routineProofFresh\)/);
+  assert.doesNotMatch(backfill, /routineProofFresh|backfill-series-scan-skipped/);
+  assert.match(backfill, /Every backfill patrol verifies the complete persisted local series/);
   assert.match(backfill, /function resume\(\)[\s\S]*?start\("scheduled"\)/);
 });
 
