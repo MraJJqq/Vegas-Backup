@@ -23,7 +23,7 @@ test("maintenance coordinator queues a scheduled cycle received during an active
   await first;
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(refreshCalls,2);
-  assert.equal(backfillCalls,2);
+  assert.equal(backfillCalls,1);
   assert.equal(coordinator.state.pendingRun,false);
   coordinator.destroy();
 });

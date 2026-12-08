@@ -8,6 +8,15 @@ const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe
 const root = new URL("../", import.meta.url);
 const source = path => readFile(new URL(path, root), "utf8");
 
+test("resume reuses fresh local integrity proofs and preserves the persisted 24-hour Gate source audit", async () => {
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
+  assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
+  assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
+  assert.match(backfill, /if\(!forceFullScan&&routineProofFresh\)/);
+  assert.match(backfill, /function resume\(\)[\s\S]*?start\("scheduled"\)/);
+});
+
 test("legacy V6 viewport state migrates into the V9 key without being discarded", () => {
   const values = new Map([["vegas-v6-kline-viewport-v2", JSON.stringify({ version: 2, barW: 11, anchorTime: 1700000000, anchorOffset: 0.25 })]]);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
@@ -57,6 +66,8 @@ test("cards expose only batch quote updates and direct card ordering", async () 
   assert.doesNotMatch(cards, /VEGAS_SET_CARD_ORDER/);
   assert.match(cards, /VEGAS_CARD_INTERACTION/);
   assert.match(cards, /VEGAS_CARD_SELECT/);
+  assert.match(cards, /lastTransform=new Array\(N\)\.fill\(null\)/);
+  assert.match(cards, /if\(transform!==lastTransform\[i\]\)\{e\.style\.transform=transform;lastTransform\[i\]=transform\}/);
 });
 
 test("background is an independent system and preserves current visual baseline", async () => {
@@ -64,6 +75,21 @@ test("background is an independent system and preserves current visual baseline"
   assert.match(html, /id="background-layer"/);
   assert.match(css, /#background-layer\{[^}]*background:#07110D/);
 });
+test("all top-level panel geometry is owned by the global full-screen system", async () => {
+  const full = await source("assets/css/full-screen-dynamic.css");
+  const background = await source("background/background.css");
+  assert.ok(full.includes("#background-layer{position:absolute;inset:0;z-index:0;pointer-events:none}"));
+  assert.ok(full.includes("--v9-safe-top:env(safe-area-inset-top,0px)"));
+  assert.ok(full.includes("#logo-frame{position:fixed;top:var(--v9-safe-top)"));
+  assert.ok(full.includes("#timeframe-frame{position:fixed!important;left:calc(2.5vw + var(--v9-safe-left))!important;bottom:calc(5vh + var(--v9-safe-bottom))!important;bottom:calc(5dvh + var(--v9-safe-bottom))!important;"));
+  assert.ok(full.includes("left:max(calc(2.5vw + var(--v9-safe-left)),6px)"));
+  assert.ok(full.includes("#pd-pen{top:calc(var(--v9-safe-top) + 5vh);top:calc(var(--v9-safe-top) + 5dvh)}"));
+  assert.ok(full.includes("#pd-trash{top:calc(var(--v9-safe-top) + 5vh + var(--b)*1.3);top:calc(var(--v9-safe-top) + 5dvh + var(--b)*1.3)}"));
+  assert.ok(background.includes("#background-layer{background:#07110D;}"));
+  assert.doesNotMatch(background, /position:absolute|inset:0|z-index:/);
+  assert.doesNotMatch(full, /#bottom-signal/);
+});
+
 test("logo consumes catalog-owned identity", async () => {
   const logo = await source("modules/logo/logo.js");
   assert.match(logo, /CATALOG\.map\(item=>\[item\.symbol/);
@@ -81,8 +107,11 @@ test("restored five-period wheel keeps its original geometry, transparent surfac
   assert.match(html, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(html, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(html, /VEGAS_TIMEFRAME_SET/);
+  assert.match(html, /requestAnimationFrame\(tick\);\s*\}\)\(\);/);
+  assert.doesNotMatch(html, /function wake\(\)/);
   assert.match(full, /--v9-timeframe-ch:clamp\(34px,7vmin,72px\)/);
-  assert.match(full, /#timeframe-frame\{[^}]*bottom:5dvh!important[^}]*z-index:2000!important/);
+  assert.match(full, /#timeframe-frame\{[^}]*left:calc\(2\.5vw \+ var\(--v9-safe-left\)\)!important[^}]*bottom:calc\(5dvh \+ var\(--v9-safe-bottom\)\)!important[^}]*z-index:2000!important/);
+  assert.match(full, /@supports not\(height:100dvh\)\{#timeframe-frame\{bottom:calc\(5vh \+ var\(--v9-safe-bottom\)\)!important\}\}/);
   assert.doesNotMatch(full, /#timeframe-frame\{[^}]*height:calc\(100vh/);
 });
 
@@ -190,6 +219,18 @@ test("all 22 catalog logos resolve to real local SVG assets", async () => {
   }
 });
 
+test("timeframe iframe forwards K-line navigation and rotation pause keys to the host runtime", async () => {
+  const runtime = await source("modules/v9-runtime.js");
+  const timeframe = await source("modules/timeframe-switch/index.html");
+  assert.match(timeframe, /k==='ArrowLeft'\|\|k==='ArrowRight'\|\|e\.code==='Space'/);
+  assert.match(timeframe, /type:'VEGAS_KEYBOARD_ACTION'/);
+  assert.match(timeframe, /parent\.postMessage/);
+  assert.match(runtime, /event\.data\?\.type==="VEGAS_KEYBOARD_ACTION"/);
+  assert.match(runtime, /key==="ArrowLeft"\|\|key==="ArrowRight"/);
+  assert.match(runtime, /key==="Space"/);
+  assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
+});
+
 test("host, cards, timeframe and Logo retain their message integration contracts", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const cards = await source("cards/rolling-cards.js");
@@ -243,15 +284,21 @@ test("EMA renders from available local history while backfill continues", async 
   const overlay = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
-  assert.match(controller, /async function readEmaSeries\(key,rows,db\)/);
+  assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
+  assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
+  assert.match(controller, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"\)\{resolve\(null\);return\}/);
+  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
   assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
   assert.match(controller, /normalize\(message\.result,"1H"\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,emaValues\)/);
-  assert.match(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,preserveExisting\)/);
+  assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
+  assert.match(controller, /preserveExisting=!hasEma&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
+  assert.match(controller, /if\(!sameSelectedSeries\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/);
+  assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
   assert.doesNotMatch(controller, /w\.setVegasEmaCandles\?\.\(complete\?rows:\[\]\)/);
@@ -260,8 +307,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(overlay, /from "\.\/ema-engine\.js\?v=/);
   assert.doesNotMatch(overlay, /function calculateEmaFrom\(/);
   assert.match(view, /host\.dataset\.emaAvailablePeriods=/);
-  assert.match(view, /overlay\.setCandles\(a,values\)/);
-  assert.match(overlay, /function setCandles\(next,precomputed=null\)/);
+  assert.match(view, /overlay\.setCandles\(a,values,preserveExisting\)/);
+  assert.match(overlay, /function setCandles\(next,precomputed=null,preserveExisting=false\)/);
   assert.match(view, /viewportSaveTimer/);
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
@@ -330,7 +377,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(controller, /EMA_VERSION=4/);
+  assert.match(controller, /EMA_VERSION=5/);
   assert.match(controller, /newestCandleSnapshot:candleSnapshot\(rows\[rows\.length-1\]\)/);
   assert.match(controller, /meta\.closedSourceSignature!==closedEmaSourceSignature\(rows,tf\)/);
   assert.match(controller, /meta\.valid!==true/);
@@ -368,7 +415,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-11/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261208-keyboard-bridge-01/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
@@ -377,8 +424,8 @@ test("each foreground K-line refresh scans all local history while Gate source r
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
@@ -396,8 +443,8 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
   assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);

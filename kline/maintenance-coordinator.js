@@ -1,6 +1,7 @@
 export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
-  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0;
+  const BACKFILL_AUDIT_INTERVAL=24*60*60*1000;
+  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0,lastBackfillRunAt=0;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
   const settle=work=>Promise.resolve().then(work).then(
@@ -19,9 +20,14 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
     const update=await settle(()=>controller.refreshAll(inventory));
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
-    const backfillResult=await settle(()=>resuming
-      ?backfill.resume()
-      :backfill.requestFullScan(reason));
+    let backfillResult;
+    const backfillDue=resuming||reason==="integrity-mismatch"||!lastBackfillRunAt||Date.now()-lastBackfillRunAt>=BACKFILL_AUDIT_INTERVAL;
+    if(backfillDue){
+      lastBackfillRunAt=Date.now();
+      backfillResult=await settle(()=>resuming?backfill.resume():backfill.requestFullScan(reason));
+    }else{
+      backfillResult={status:"fulfilled",value:{skipped:true,reason:"24-hour-audit-not-due"}};
+    }
     return {
       skipped:false,
       inventory:inventoryResult,
