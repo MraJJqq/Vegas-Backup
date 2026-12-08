@@ -610,9 +610,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(emaResult.status==="failed")throw new Error("EMA persistence failed after K-line write");
     const db=await getDB(),emaValues=emaResult.updated&&db?await readEmaSeries(key,snapshot.candles,db):null;
     if(emaResult.updated&&!emaValues)throw new Error("EMA persistence failed independent read-back verification");
-    if(emaValues&&isActive(contract,timeframe)&&key===keyOf(contract,timeframe)&&canWork()){
-     candles=merge(snapshot.candles);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,candles,timeframe);
-     render(candles,selection,timeframe,emaValues,emaResult.deferred);
+    if(isActive(contract,timeframe)&&key===keyOf(contract,timeframe)&&canWork()){
+     candles=retainActiveRows(contract,timeframe,snapshot.candles);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,candles,timeframe);
+     render(candles,selection,timeframe,emaValues||null,emaResult.deferred);
     }
     if(timeframe==="2H"&&contract&&key===keyOf(contract,"1H")&&canWork()){
      twoHourHourly=merge(snapshot.candles).slice(-12);
@@ -625,7 +625,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const twoDB=await getDB(),twoEma=twoResult.updated&&twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
      if(twoResult.updated&&!twoEma)throw new Error("2H EMA read-back verification failed");
      if(isActive(contract,"2H")){
-      candles=merge(persistedTwo.candles);loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,candles,"2H");
+      candles=retainActiveRows(contract,"2H",persistedTwo.candles);loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,candles,"2H");
       render(candles,selection,"2H",twoEma||null,twoResult.deferred);
      }
     }
@@ -676,7 +676,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),allowLatestOpenChange=!!emaRows.length&&!isClosedCandle(emaRows[emaRows.length-1],tf),preserveExisting=!hasEma&&!!w.canReuseVegasEmaCandles?.(emaRows,allowLatestOpenChange);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,hasEma?emaValues:null,preserveExisting);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function retainActiveRows(c,tf,rows){
+  const key=keyOf(c,tf);if(!isActive(c,tf)||loadedKey!==key)return merge(rows);
+  const existing=merge(candles),incoming=merge(rows),byTime=new Map(existing.map(row=>[row.t,row])),latestTime=existing.at(-1)?.t;
+  for(const row of incoming){const prior=byTime.get(row.t);if(!prior||row.t===latestTime&&candleSourceWins(row,prior))byTime.set(row.t,row)}
+  return [...byTime.values()].sort((a,b)=>a.t-b.t);
+ }
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;if(loadedKey===keyOf(contract,tf)&&candles.length)rows=retainActiveRows(contract,tf,rows);const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),allowLatestOpenChange=!!emaRows.length&&!isClosedCandle(emaRows[emaRows.length-1],tf),preserveExisting=!hasEma&&!!w.canReuseVegasEmaCandles?.(emaRows,allowLatestOpenChange);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,hasEma?emaValues:null,preserveExisting);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
@@ -689,7 +695,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(next.length===rows.length)throw new Error("Gate history gap remains unresolved");
    await write(key,added,false);if(dbRetryAt>Date.now())return rows;
    rows=normalize((await read(key)).candles||[],tf);
-   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false}
+   if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=false}
   }
   if(guard>=10000)throw new Error("Gate history gap repair limit reached");
   if(!canWork())return rows;
@@ -703,7 +709,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(next.length===rows.length||next[next.length-1].t<expected)throw new Error("Gate latest candle gap could not be filled");
     await write(key,added,false,"latest-tail-repaired");
     rows=normalize((await read(key)).candles||[],tf);
-    if(isActive(c,tf)){candles=rows;complete=false}
+    if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=false}
    }
   }
   // Re-scan the complete merged series after tail repair; newly appended rows can expose an earlier gap.
@@ -766,7 +772,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(cached.historyBoundaryReached===true&&cached.latestGapStatus==="clear"){
   const fresh=await latest(c,3,tf);
   if(!canWork())return;
-  let verified=merge(cached.candles,fresh);
+  let verified=merge(isActive(c,tf)&&loadedKey===key?candles:[],cached.candles,fresh);
   if(fresh.length)await write(key,fresh,true,"latest-data-updated");
   verified=await repairGaps(c,tf,verified);
   if(!canWork()){await write(key,[],true,"paused");return}
@@ -774,10 +780,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   await write(key,[],true,"latest-verified");
   const emaResult=await updateEmaCache(key,verified,true),emaValues=emaResult.updated?await readEmaSeries(key,verified,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");
    try{await verifyPersistedHistory(key,tf,verified)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
-  if(isActive(c,tf)){candles=verified;loadedKey=keyOf(c,tf);complete=true;render(verified,selection,tf,emaValues)}
+  if(isActive(c,tf)){candles=retainActiveRows(c,tf,verified);loadedKey=keyOf(c,tf);complete=true;render(candles,selection,tf,emaValues)}
   completed.add(key);failed.delete(key);return;
  }
-  let rows=merge(cached.candles),done=cached.historyBoundaryReached===true;
+  let rows=merge(isActive(c,tf)&&loadedKey===key?candles:[],cached.candles),done=cached.historyBoundaryReached===true;
   const latestDue=!hasLatestCoverage(rows,tf)||Date.now()-(latestCheckedAt.get(key)||0)>=60000;
   const fresh=latestDue?await latest(c,rows.length?3:PAGE,tf):[];
   if(latestDue&&fresh.length)latestCheckedAt.set(key,Date.now());
@@ -791,8 +797,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!hasLatestCoverage(rows,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
   if(rows.length!==before)done=false;
   await write(key,[],done,done||fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done}
-  if(done){const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");try{await verifyPersistedHistory(key,tf,rows)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
+  if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=done}
+  if(done){const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");try{await verifyPersistedHistory(key,tf,rows)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}if(isActive(c,tf))render(candles,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
   if(!done&&rows.length){
    let page=await older(c,tf,rows[0].t);
    if(!canWork()){await write(key,rows,false,"paused");return}
@@ -808,7 +814,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     rows=merge(rows,page);await write(key,page,false);if(dbRetryAt>Date.now())return;
     rows=await repairGaps(c,tf,rows);
     if(!canWork()){await write(key,rows,false,"paused");return}
-    if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false}
+    if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=false}
    }
   }
   if(done)await write(key,[],true,"latest-verified");
@@ -822,7 +828,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
    completed.add(key);failed.delete(key);
   }
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(await read(key),rows,tf);render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:complete,status:done?"history-boundary-reached":"history-page-saved",emaVerified:!!emaValues})}
+  if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(await read(key),candles,tf);render(candles,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:complete,status:done?"history-boundary-reached":"history-page-saved",emaVerified:!!emaValues})}
  }
  async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
  async function runHistoryQueue(){
@@ -903,7 +909,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const cached=initialSnapshot||await read(key);if(!canWork())return false;
    const freshRows=await latest(c,cached.candles?.length?3:PAGE,tf);if(!freshRows.length)throw new Error("Latest market data request returned empty");if(!canWork())return false;
    // Re-read after REST returns because WebSocket rows may have been persisted while the request was in flight.
-   const latestPersisted=await read(key),base=merge(isActive(c,tf)?candles:cached.candles,latestPersisted.candles);
+   const latestPersisted=await read(key),base=merge(isActive(c,tf)&&loadedKey===key?candles:cached.candles,latestPersisted.candles);
    let merged=merge(base,freshRows);
    await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
    latestCheckedAt.set(key,Date.now());
@@ -922,8 +928,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      }
      const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
      if(isActive(c,tf)&&current(token)){
-      candles=persistedRows;loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
-      if(verifiedEma)render(candles,token,tf,verifiedEma);
+      candles=retainActiveRows(c,tf,persistedRows);loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
+      render(candles,token,tf,verifiedEma||null);
      }
      const emaReady=!!verifiedEma;
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
@@ -949,17 +955,20 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(emaResult.status==="failed"){
      const fallback=await read(key);
      if(fallback.cacheMode!=="memory")throw new Error("Latest K-line was saved but EMA persistence failed");
-     if(isActive(c,tf)&&current(token)){candles=merge(fallback.candles||repaired);loadedKey=key;}
+     if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,fallback.candles||repaired);loadedKey=key;render(candles,token,tf,null);}
      onState({symbol,contract:c,timeframe:tf,count:repaired.length,status:"latest-gap-repaired",cacheMode:"memory",durable:false,emaVerified:false,repairPending:true});
      return true;
     }
-    const emaDB=await getDB(),verifiedEma=emaResult.updated&&emaDB?await verifyLatestEma(key,repaired,emaDB):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");if(isActive(c,tf)&&current(token)){candles=merge(repaired);loadedKey=key;const snapshot=await read(key);complete=isHistorySnapshotVerified(snapshot,candles,tf);if(verifiedEma)render(candles,token,tf,verifiedEma,emaResult.deferred);}
+    const emaDB=await getDB(),verifiedEma=emaResult.updated&&emaDB?await verifyLatestEma(key,repaired,emaDB):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,repaired);loadedKey=key;const snapshot=await read(key);complete=isHistorySnapshotVerified(snapshot,candles,tf);render(candles,token,tf,verifiedEma||null,emaResult.deferred);}
     let clearedLatestTask=false;
     try{clearedLatestTask=await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
     if(clearedLatestTask){failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key)}
     onState({symbol,contract:c,timeframe:tf,status:"latest-gap-repaired",count:repaired.length,emaVerified:!!verifiedEma,emaDeferred:emaResult.deferred});
    }catch(error){
-    const savedAfterRepair=await read(key);
+    const savedAfterRepair=await read(key),savedRows=normalize(savedAfterRepair.candles||[],tf);
+    if(isActive(c,tf)&&current(token)&&savedRows.length&&hasLatestCoverage(savedRows,tf)&&findCandleGaps(savedRows,tf).length===0){
+     candles=retainActiveRows(c,tf,savedRows);loadedKey=key;complete=isHistorySnapshotVerified(savedAfterRepair,savedRows,tf);render(candles,token,tf,null);
+    }
     const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1,nextRetryAt=Date.now()+historyRetryDelay(attempt);
     retryAttempts.set(key,attempt);retryDueAt.set(key,nextRetryAt);failed.set(key,message);
     await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
@@ -979,8 +988,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   // cache verification. Exchange-boundary completion remains a separate status.
   if(getEmaReadiness(snapshot,rows,tf)==="unavailable"){
    if(contract===nextContract&&timeframe===tf){
-    candles=rows;loadedKey=key;complete=false;
-    render(rows,selection,tf,null,true);
+    candles=retainActiveRows(nextContract,tf,rows);loadedKey=key;complete=false;
+    render(candles,selection,tf,null,true);
    }
    return {key,count:rows.length,emaUpdated:false,emaVerified:false,emaDeferred:true};
   }
@@ -992,8 +1001,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   if(rows.length&&!verifiedEma)throw new Error("Backfill handoff EMA cache failed independent verification for "+key);
   if(contract===nextContract&&timeframe===tf){
-   candles=rows;loadedKey=key;complete=isHistorySnapshotVerified(snapshot,rows,tf);
-   render(rows,selection,tf,emaValues);
+   candles=retainActiveRows(nextContract,tf,rows);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,rows,tf);
+   render(candles,selection,tf,emaValues);
   }
   return {key,count:rows.length,emaUpdated:!!verifiedEma,emaVerified:!!verifiedEma};
  }
@@ -1002,15 +1011,20 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
   if(!c)throw new Error("A Gate USDT perpetual contract is required");
-  const sameSelectedSeries=loadedKey===keyOf(c,tf);
-  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=false;setSubscription();
-  frame?.contentWindow?.migrateLegacyViewportKey?.(keyOf(c,tf));
+  const key=keyOf(c,tf),sameSelectedSeries=loadedKey===key,previousComplete=complete;
+  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;setSubscription();
+  frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
    await restoreEmaRepairTasks();
-   const cached=await read(keyOf(c,tf));if(!current(token)||!canWork())return false;
-   candles=merge(cached.candles);if(candles.length)loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(cached,candles,tf);if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
+   const cached=await read(key);if(!current(token)||!canWork())return false;
+   const cachedRows=merge(cached.candles);
+   if(cachedRows.length)candles=sameSelectedSeries?retainActiveRows(c,tf,cachedRows):cachedRows;
+   else if(!sameSelectedSeries)candles=[];
+   if(candles.length)loadedKey=key;else if(!sameSelectedSeries)loadedKey=null;
+   complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
+   if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
    onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
-   const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
+   const cachedEma=await readEmaSeries(key,candles,await getDB());
    if(!current(token)||!canWork())return false;
    if(candles.length)render(candles,token,tf,cachedEma||null);
    if(tf==="2H"){
