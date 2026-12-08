@@ -87,20 +87,26 @@ export async function fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey
 }
 export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
  let result=merge(rows);
- const missing=findMissingRangeTimestamps(result,tf,from,to,21);
- if(!missing.missingCount)return result;
- if(missing.missingCount>20)throw new Error("Gate range incomplete: "+missing.missingCount+" candles missing; sparse targeted recovery limit is 20; first="+missing.samples[0]);
  if(typeof fetchMissing!=="function")throw new TypeError("Sparse gap recovery requires a Gate fetch function");
- for(const timestamp of missing.samples){
-  let recovered=false;
-  for(let attempt=0;attempt<2&&!recovered;attempt++){
-   const patch=await fetchMissing(timestamp);
-   result=merge(result,patch);
-   recovered=result.some(row=>row.t===timestamp);
+ // Recover every missing timestamp in bounded batches. Re-scan after each
+ // batch so large gaps cannot be truncated by the sample limit.
+ while(true){
+  const missing=findMissingRangeTimestamps(result,tf,from,to,20);
+  if(!missing.missingCount)return result;
+  if(!missing.samples.length)throw new Error("Gate sparse recovery made no progress");
+  let batchRecovered=0;
+  for(const timestamp of missing.samples){
+   let recovered=false;
+   for(let attempt=0;attempt<2&&!recovered;attempt++){
+    const patch=await fetchMissing(timestamp);
+    result=merge(result,patch);
+    recovered=result.some(row=>row.t===timestamp);
+   }
+   if(!recovered)throw new Error("Gate historical candle unavailable after targeted retries at "+timestamp);
+   batchRecovered++;
   }
-  if(!recovered)throw new Error("Gate historical candle unavailable after targeted retries at "+timestamp);
+  if(!batchRecovered)throw new Error("Gate sparse recovery made no progress");
  }
- return result;
 }
 export async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
@@ -267,14 +273,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const {symbol,contract,timeframe:tf,key}=task;
   const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
   const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
-  const routineProofFresh=quickTask?.status==="running"&&quickTask?.previousStatus==="completed"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
-   isVerifiedHistoryBoundary(quickMeta,key,null,tf)&&Number(quickMeta?.candleCount)>0&&quickMeta?.localHistoryFingerprint===previousResult?.cacheFingerprint&&quickMeta?.localHistoryFingerprintCount===quickMeta?.candleCount&&Number(quickMeta?.newestTimestamp)>=expectedLatestCandleTimestamp(tf)&&
-   quickMeta?.fullHistoryGateAuditVersion===2&&sourceAuditAt>0&&Date.now()-sourceAuditAt<HISTORY_SOURCE_AUDIT_INTERVAL;
-  if(!forceFullScan&&routineProofFresh){
-   emit({status:"backfill-series-scan-skipped",symbol,contract,timeframe:tf,reason:"verified history and Gate audit remain fresh",lastAuditAt:sourceAuditAt});
-   return {...previousResult,skipped:true};
-  }
-  // Resume/open still verifies every local row; only explicit integrity failures or structural damage bypass the 24-hour Gate audit.
+  // Every backfill patrol verifies the complete persisted local series.
+  // The 24-hour Gate source audit remains independently governed below.
   let forceFullHistoryAudit=forceSourceAudit;
   const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={},initialFingerprint="";
   await withKlineSeriesLock(key,async()=>{
