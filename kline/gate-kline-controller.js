@@ -66,7 +66,7 @@ export function expectedLatestCandleTimestamp(tf,now=Date.now(),graceMs=0){
  const bucket=Math.floor((now-offsetMs)/stepMs)*stepMs+offsetMs,withinBucket=now-bucket;
  return (bucket-stepMs-(withinBucket<Math.min(graceMs,stepMs/10)?stepMs:0))/1000;
 }
-export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=0){
+export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
  const stepMs=MS[tf];if(!stepMs||!Array.isArray(rows)||!rows.length)return false;
  if(rows.some(row=>!isValidCandle(row,tf))||findCandleGaps(rows,tf).length)return false;
  return rows[rows.length-1].t>=expectedLatestCandleTimestamp(tf,now,graceMs);
