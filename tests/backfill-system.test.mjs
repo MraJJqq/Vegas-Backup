@@ -42,6 +42,22 @@ test("sparse historical Gate response is repaired by fetching the exact missing 
  assert.deepEqual(requested,[start+7200]);
  assert.deepEqual(result.map(row=>row.t),[start,start+3600,start+7200,start+10800]);
 });
+test("sparse Gate range recovery processes more than twenty missing candles in batches",async()=>{
+ const start=Date.UTC(2026,11,1)/1000;
+ const rows=[
+  {t:start,o:100,h:103,l:99,c:101,v:5},
+  {t:start+26*3600,o:126,h:129,l:125,c:127,v:31}
+ ];
+ const requested=[];
+ const result=await repairSparseRangeGaps(rows,"1H",start,start+26*3600,async timestamp=>{
+  requested.push(timestamp);
+  const close=100+(timestamp-start)/3600;
+  return [{t:timestamp,o:close,h:close+2,l:close-2,c:close+1,v:7}];
+ });
+ assert.equal(requested.length,25,"all missing candles must be fetched, not capped at twenty");
+ assert.equal(result.length,27);
+ assert.deepEqual(result.map(row=>row.t),Array.from({length:27},(_,index)=>start+index*3600));
+});
 test("an empty single-candle Gate page is recovered from a wider aligned history window", async()=>{
  const oldFetch=globalThis.fetch,target=Date.UTC(2026,11,1)/1000+10*8*hour,requests=[];
  globalThis.fetch=async input=>{
@@ -276,7 +292,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   system.suspend();
   await system.resume();
   const resumedSkips=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-scan-skipped").map(event=>event.timeframe));
-  assert.equal(resumedSkips.size,5,"a normal page resume must reuse all five fresh local integrity proofs without rescanning their full histories");
+  assert.equal(resumedSkips.size,0,"page resume must not skip local history verification");
+  const resumedScanned=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-completed"||(event.status==="backfill-series-failed"&&event.retryPending===true)).map(event=>event.timeframe));
+  assert.equal(resumedScanned.size,5,"all five series must receive a full local history scan on resume");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
   const oneDayAgo=Date.now()-25*60*60*1000;
   const timedAuditDB=await openMarketDB();
