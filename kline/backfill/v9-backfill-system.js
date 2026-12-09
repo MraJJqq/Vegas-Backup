@@ -468,7 +468,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    let backDB,marketDB,lease=false;try{
     backDB=await openBackfillDB();
      marketDB=await openMarketDB();
-    lease=await acquireLease(backDB,owner);if(!lease){emit({status:"backfill-already-running"});scheduleRetry(30000);return}
+    lease=await acquireLease(backDB,owner);if(!lease){emit({status:"backfill-already-running"});scheduleRetry(30000);return {skipped:true,reason:"lease-unavailable",failed:0,interrupted:true}}
     leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
     const plan=buildPatrolPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t]));
@@ -517,7 +517,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     emit({status:"backfill-started",total:plan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,reason!=="scheduled");
-    emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
+    const summary={total:plan.length,failed:failed.length,failedKeys:[...failed],interrupted:!canWork()};
+    emit({status:"backfill-finished",...summary});
     
     if(canWork())engineAttempt=0;
     if(canWork()){
@@ -525,9 +526,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       const retryTimes=currentTasks.filter(task=>Number.isFinite(task.nextRetryAt)&&task.nextRetryAt>0&&(task.status==="failed"||(task.status==="pending"&&task.timeframe==="2H"&&String(task.lastError||"").startsWith("2H verification deferred:")))).map(task=>task.nextRetryAt);
       if(retryTimes.length)scheduleRetry(Math.max(1000,Math.min(...retryTimes)-Date.now()));
      }
+    return summary;
    }catch(error){
-    emit({status:"backfill-engine-failed",error:String(error?.stack||error?.message||error)});
+    const message=String(error?.stack||error?.message||error);
+    emit({status:"backfill-engine-failed",error:message});
     if(canWork()){engineAttempt++;scheduleRetry(retryDelay(engineAttempt))}
+    return {failed:1,engineFailed:true,error:message,interrupted:false}
    }
    finally{
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
