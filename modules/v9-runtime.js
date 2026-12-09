@@ -133,7 +133,6 @@ function requestTransition(patch){
 function switchTimeframe(next){
  if(!["1H","2H","4H","8H","D"].includes(next))return;
  if(next===desiredTarget().timeframe)return;
- // Persist the user's selection immediately; the transition animation must not own state durability.
  try{localStorage.setItem(STORAGE,next)}catch(_){}
  requestTransition({timeframe:next});
 }
