@@ -612,3 +612,13 @@ test("failed Gate requests reconcile EMA from the persisted partial K-line serie
   globalThis.fetch=oldFetch;
  }
 });
+
+
+test("backfill scan returns an explicit zero-failure summary",async()=>{
+ const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:event=>events.push(event)});
+ try{
+  const result=await system.start("scheduled");
+  assert.deepEqual(result,{total:0,failed:0,failedKeys:[],interrupted:false});
+  assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===0&&event.failed===0));
+ }finally{system.destroy()}
+});
