@@ -444,13 +444,15 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
 });
  
-test("each foreground K-line refresh scans all local history while Gate source reconciliation is rate-bounded", async () => {
+test("five-minute timer refreshes card quotes only while K-line maintenance remains startup/resume driven", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-01/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
-  assert.match(timer, /runKlineMaintenance\(\)/);
+  assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
+  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime, /maintenance\.resume\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
   assert.match(fullHistoryCheck, /Persisted full-local-history verification failed/);
