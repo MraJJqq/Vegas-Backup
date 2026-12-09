@@ -15,7 +15,7 @@ const normalize=(rows,tf)=>{
  const map=new Map(),step=STEP[tf],off=offset(tf);
  for(const r of Array.isArray(rows)?rows:[]){
   if(!r)continue;
-  const raw=Array.isArray(r)?{t:r[0],v:r[1],c:r[2],h:r[3],l:r[4],o:r[5],_restRequestedAt:r._restRequestedAt,_wsReceivedAt:r._wsReceivedAt}:r;
+  const raw=Array.isArray(r)?{t:r[0],v:r[1],c:r[2],h:r[3],l:r[4],o:r[5],_restRequestedAt:r._restRequestedAt,_wsReceivedAt:r._wsReceivedAt,_gateHistoryVerifiedAt:r._gateHistoryVerifiedAt}:r;
   const row={t:Number(raw.t),o:Number(raw.o),h:Number(raw.h),l:Number(raw.l),c:Number(raw.c),v:Number(raw.v),...(Number(raw._wsReceivedAt)>0?{_wsReceivedAt:Number(raw._wsReceivedAt)}:{}),...(Number(raw._restRequestedAt||r?._restRequestedAt)>0?{_restRequestedAt:Number(raw._restRequestedAt||r?._restRequestedAt)}:{}),...(Number(raw._gateHistoryVerifiedAt)>0?{_gateHistoryVerifiedAt:Number(raw._gateHistoryVerifiedAt)}:{})};
   if(Number.isSafeInteger(row.t)&&row.t>0&&(row.t-off)%step===0&&[row.o,row.h,row.l,row.c,row.v].every(Number.isFinite)&&row.o>0&&row.h>=Math.max(row.o,row.c)&&row.l<=Math.min(row.o,row.c)&&row.h>=row.l&&row.v>=0)map.set(row.t,row);
  }
@@ -144,7 +144,7 @@ async function stageAndMergeUnlocked(backDB,marketDB,key,tf,rows,metaPatch={},ov
    allReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};
   }
  };
- metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(overwrite||!req.result||!isValidCandle(req.result,tf)||candleSourceWins(row,req.result)){if(!req.result||!sameOHLCV(req.result,row))changedRows++;store.put({id,series:key,...row});if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
+ metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(overwrite||!req.result||!isValidCandle(req.result,tf)||candleSourceWins(row,req.result)){if(!req.result||!sameOHLCV(req.result,row))changedRows++;const stored={id,series:key,...row};if(!Number.isFinite(stored._gateHistoryVerifiedAt)&&Number.isFinite(req.result?._gateHistoryVerifiedAt)&&sameOHLCV(req.result,row))stored._gateHistoryVerifiedAt=req.result._gateHistoryVerifiedAt;store.put(stored);if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
   if(changedRows>0)await invalidateEmaCache(marketDB,key,"backfill-candle-series-changed");
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
