@@ -2,6 +2,31 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { EMA_PERIODS, calculateVegasEma, seedEmaValue, advanceEmaValue } from "../kline/ema-engine.js";
+import { closedEmaSourceSignature, isEmaCacheMetadataCompatible, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
+
+
+test("EMA cache remains reusable while only the in-progress candle changes", () => {
+  const step = 3600, latestClosed = expectedLatestCandleTimestamp("1H"), latestOpen = latestClosed + step;
+  const rows = Array.from({ length: 20 }, (_, i) => {
+    const t = latestOpen - (19 - i) * step, c = 100 + i;
+    return { t, o: c, h: c + 1, l: c - 1, c, v: 10 };
+  });
+  const meta = {
+    candleCount: rows.length, oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t,
+    newestClose: rows.at(-1).c, newestCandleSnapshot: { ...rows.at(-1) },
+    closedSourceSignature: closedEmaSourceSignature(rows, "1H")
+  };
+  const changedOpen = rows.map(row => ({ ...row }));
+  changedOpen.at(-1).c += 3;
+  changedOpen.at(-1).h += 3;
+  changedOpen.at(-1).v += 5;
+  assert.equal(isEmaCacheMetadataCompatible(meta, changedOpen, "1H"), true,
+    "open-candle price/volume changes must not invalidate closed-candle EMA cache");
+  const changedClosed = changedOpen.map(row => ({ ...row }));
+  changedClosed.at(-2).c += 1;
+  assert.equal(isEmaCacheMetadataCompatible(meta, changedClosed, "1H"), false,
+    "a closed-candle close correction must invalidate EMA cache");
+});
 
 test("all seven EMA periods use SMA seed and the standard recursive EMA formula", () => {
   const rows = Array.from({ length: 700 }, (_, i) => ({ t: (i + 1) * 3600, c: 100 + i * 0.25 + (i % 7) }));
@@ -37,15 +62,16 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
 test("incremental EMA corruption triggers a full-series rebuild before success", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /let verified=await readEmaSeries\(key,sourceRows,db\)/);
-  assert.match(source, /if\(!verified&&!full\)\{[\s\S]*?result=await ensureEmaSeries\(key,sourceRows,db\)/);
+  assert.match(source, /if\(!verified&&!full\)\{[\s\S]*?result=await ensureEmaSeries\(key,sourceRows,db,snapshot\)/);
   assert.match(source, /if\(!verified\)throw new Error\(\"EMA full-series independent verification failed\"\)/);
 });
 
 test("diagnostics validate EMA record identity, closed-source signature and latest snapshot", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /emaMeta\.valid===true/);
-  assert.match(source, /sameCandleSnapshot\(emaMeta\.newestCandleSnapshot,rows\.at\(-1\)\)/);
-  assert.match(source, /emaMeta\.closedSourceSignature===closedEmaSourceSignature\(rows,task\.timeframe\)/);
+  assert.match(source, /isEmaCacheMetadataCompatible\(emaMeta,rows,task\.timeframe\)/);
+  assert.match(source, /meta\.closedSourceSignature!==closedEmaSourceSignature\(valid,tf\)/);
+  assert.match(source, /isClosedCandle\(candle,task\.timeframe\)&&record\.sourceClose!==candle\.c/);
   assert.match(source, /record\.id!==task\.key\+\"\|\"\+candle\.t\|\|record\.series!==task\.key/);
   assert.match(source, /record\.valueSignature!==emaRecordSignature\(record\)/);
 });
@@ -71,10 +97,14 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
   assert.match(lifecycle[0], /"unavailable"/);
   assert.match(lifecycle[0], /"provisional"/);
   assert.match(lifecycle[0], /"verified"/);
-  assert.match(source, /isEmaRestoreSourceReady\(historyMeta,rows,tf\)/,
-    "contiguous local history may provide provisional EMA while independent backfill continues");
-  assert.match(source, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"/);
-  assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)==="unavailable"/);
+  assert.match(source, /isEmaCacheReadSourceReady\(rows,tf\)/,
+    "cached EMA integrity is checked independently of current history metadata");
+  assert.match(source, /getEmaReadiness\(snapshot,sourceRows,tf\)!=="verified"/,
+    "provisional history must never authorize a new EMA calculation");
+  assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)!=="verified"/,
+    "full rebuilds must independently enforce verified history eligibility");
+  assert.match(source, /isValidHistoryBoundaryProof\(meta\.historyBoundaryProof/);
+  assert.match(source, /meta\?\.version===5&&isEmaHistoryReady\(historyMeta,rows,tf\)/);
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
@@ -92,11 +122,14 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
-  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
-    "a symbol/timeframe switch renders only the target series cache and its matching EMA");
-  assert.match(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\)/,
-    "fallback recovery clears the old overlay only when target EMA cannot be restored");
-  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
+  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/,
+    "cached K-line paints first; matching cached EMA attaches asynchronously");
+  assert.match(render[0], /displayedEmaKey===seriesKey/,
+    "last-known-good EMA may only be reused for the same symbol/timeframe identity");
+  assert.match(render[0], /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/,
+    "a different series must not inherit the previous series EMA overlay");
+  assert.doesNotMatch(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
+  assert.match(source, /render\(candles,token,tf,cachedEma,false,false\)/,
     "the target series is rendered with its own cached EMA");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
@@ -134,14 +167,16 @@ test("EMA overlay never calculates or carries forward local fallback values", as
 
 test("EMA cache rows are signed and routine reads avoid redundant full-history recalculation", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.match(source, /EMA_VERSION=5/);
+  assert.match(source, /EMA_VERSION=6/);
   assert.match(source, /record\.valueSignature=emaRecordSignature\(record\)/);
   assert.match(source, /output\.valueSignature=emaRecordSignature\(output\)/);
   const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
   assert.ok(read, "EMA cache reader must expose an explicit full-calculation verification mode");
   assert.match(read[0], /record\?\.valueSignature!==emaRecordSignature\(record\)/);
+  assert.match(read[0], /cacheProofValid=meta\?\.version===EMA_VERSION&&isValidHistoryBoundaryProof/);
+  assert.match(read[0], /legacyProofValid=meta\?\.version===5&&isEmaHistoryReady/);
   assert.match(read[0], /if\(verifyCalculation\)\{[\s\S]*calculateEmaRows/);
-  const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db\)\{[\s\S]*?\n\}/);
+  const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db,snapshot=null\)\{[\s\S]*?\n\}/);
   assert.ok(rebuild);
   assert.match(rebuild[0], /readEmaSeries\(key,rows,db,true\)/,
     "full rebuild/reuse path must retain independent formula verification");

@@ -180,10 +180,11 @@ test("cache reads emit a repair event and revoke stale completion when metadata 
   const event=events.find(state=>state.status==="cache-integrity-mismatch");
   assert.ok(event,"integrity mismatch must be surfaced to the runtime");
   assert.ok(event.issues.includes("metadata-count-mismatch"));
+  await new Promise(resolve=>setTimeout(resolve,300));
   const meta=await readStore("seriesMeta",key);
   assert.equal(meta.historyComplete,false);
   assert.equal(meta.historyBoundaryReached,false);
-  assert.equal(meta.cacheIntegrityStatus,"verified","the final persisted read must re-check structure after the candle writes");
+  assert.equal(meta.cacheIntegrityStatus,"verified","background cache maintenance must re-check structure after the candle writes");
  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
  
@@ -796,7 +797,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   const prototype = Object.getPrototypeOf(db);
   const originalTransaction = prototype.transaction;
   prototype.transaction = function(storeNames, mode, ...options) {
-    if (this.name === "vegas-v9-market-cache" && mode === "readwrite") throw new Error("simulated IndexedDB market-cache transaction failure");
+    if (this.name === "vegas-v9-market-cache" && (mode === "readonly" || mode === "readwrite")) throw new Error("simulated IndexedDB market-cache transaction failure");
     return originalTransaction.call(this, storeNames, mode, ...options);
   };
   db.close();
@@ -828,7 +829,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("EMA cache is provisionally built from sufficient contiguous local history before boundary confirmation", async () => {
+test("EMA cache remains absent while contiguous local history has no exchange-boundary proof", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -840,30 +841,55 @@ test("EMA cache is provisionally built from sufficient contiguous local history 
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    const firstMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(firstMeta, "sufficient contiguous local history may produce provisional EMA metadata");
-    assert.equal((await readSeries("emaRows", key)).length, initial.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
+    assert.equal((await readSeries("emaRows", key)).length, 0);
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    const updatedMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(updatedMeta, "EMA remains available and is recalculated as older history is added");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "adding more local history still does not substitute for an exchange-boundary proof");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
   }
 });
 
-test("EMA row signature detects persisted value corruption and rebuilds the series", async () => {
+test("EMA row signature detects persisted value corruption and rebuilds only after boundary proof", async () => {
   const contract = "SIM_EMA_ROW_SIGNATURE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  const events = [];
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => events.push(state) });
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    const now = Date.now(), oldest = rows[0].t, probeSpan = 100 * hour, probeFrom = Math.max(0, oldest - probeSpan);
+    const proof = {
+      version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+      method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000, verifiedAt: now,
+      confirmationRounds: 2,
+      probeWindows: [{ from: probeFrom, to: oldest - 1 }, { from: Math.max(0, probeFrom - probeSpan), to: probeFrom - 1 }],
+      emptyWindows: 2
+    };
+    const proofDB = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = proofDB.transaction(["seriesMeta"], "readwrite");
+      tx.objectStore("seriesMeta").put({
+        id: key, cacheMode: "indexeddb", historyBoundaryReached: true,
+        historyBoundaryStatus: proof.method, historyBoundaryProof: proof, historyComplete: true,
+        latestGapStatus: "clear", candleCount: rows.length, oldestTimestamp: oldest,
+        newestTimestamp: rows.at(-1).t
+      });
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA proof fixture write failed"));
+    });
+    proofDB.close();
+    let handoff;
+    try { handoff = await controller.reconcileBackfillUpdate(contract, "1H"); }
+    catch (error) { throw new Error(String(error?.message || error) + " | EMA events: " + JSON.stringify(events.filter(state => String(state.status || "").startsWith("ema-")))); }
+    assert.equal(handoff.emaVerified, true, "verified history proof permits EMA cache creation");
     const id = key + "|" + rows[350].t;
     const original = await readStore("emaRows", id);
     assert.ok(original?.valueSignature, "new EMA records must persist a value signature");
@@ -880,6 +906,36 @@ test("EMA row signature detects persisted value corruption and rebuilds the seri
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
+
+    const proofMetaDB = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = proofMetaDB.transaction(["seriesMeta"], "readwrite");
+      tx.objectStore("seriesMeta").delete(key);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA history metadata removal failed"));
+    });
+    proofMetaDB.close();
+    let restoredEma = null;
+    const second = createGateKlineController({
+      frame: { contentWindow: {
+        setCandles() {},
+        setVegasEmaCandles(_rows, values) { if (values && typeof values === "object") restoredEma = values; },
+        setHistoryStatus() {},
+        migrateLegacyViewportKey() {},
+        canReuseVegasEmaCandles() { return false; }
+      } },
+      instruments: [], isHidden: () => false, enableHistoryBackfill: false
+    });
+    try {
+      await second.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+      assert.ok(restoredEma, "verified EMA cache must restore without relying on current K-line history metadata");
+      for (const period of [12, 36, 43, 144, 169, 576, 676]) {
+        assert.equal(restoredEma[String(period)].length, rows.length,
+          "self-contained verified cache restores EMA" + period + " after history metadata is unavailable");
+      }
+    } finally {
+      second.destroy();
+    }
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1063,7 +1119,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("verified provisional EMA cache is reusable across restarts when its local K-line source still matches", async () => {
+test("EMA cache is not generated or persisted before the exchange-history boundary is verified", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1073,21 +1129,18 @@ test("verified provisional EMA cache is reusable across restarts when its local 
     if (url.searchParams.has("from")) return response([]);
     return response(rows);
   };
-  const instruments = [{ symbol: "SIM_EMA_REUSE", gateContract: contract }];
-  const first = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
-  const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
+  const controller = createGateKlineController({
+    instruments: [{ symbol: "SIM_EMA_REUSE", gateContract: contract }],
+    isHidden: () => false, enableHistoryBackfill: false
+  });
   try {
-    await first.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key));
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
-    first.destroy();
-    await second.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key),
-      "restart may reuse provisional EMA when all local source signatures still match");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    await controller.select("SIM_EMA_REUSE", contract, "1H");
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "local continuity alone must not authorize EMA metadata");
+    assert.equal((await readSeries("emaRows", key)).length, 0,
+      "local continuity alone must not persist EMA values");
   } finally {
-    first.destroy();
-    second.destroy();
+    controller.destroy();
     globalThis.fetch = oldFetch;
   }
 });
