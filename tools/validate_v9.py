@@ -205,11 +205,12 @@ if "discardedLegacyArray" not in controller:
     fail("V9 legacy cache migration may retain a duplicate full candle array in metadata")
 
 
-# All static CSS/JS entry resources use one cache-busting release token.
+# Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261207-06"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
 CONTROLLER_SYNC_VERSION = "v9-ema-refactor-20261208-01"
 APP_UPDATE_VERSION = "v9-20261208-01"
+CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -217,7 +218,7 @@ for page in html_files:
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
         static_version_sources.setdefault(match.group(2), []).append(str(page.relative_to(ROOT)))
-if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION}:
+if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION, CARDS_PAUSED_VERSION}:
     fail(f"static CSS/JS cache versions are not unified: { {version: sorted(paths) for version, paths in static_version_sources.items()} }")
 if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("home-screen update coordinator entry version is missing")
@@ -225,6 +226,8 @@ if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_
     fail("home-screen update worker or release marker is missing")
 if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("V9 runtime entry cache version is not refreshed for the current release")
+if f'cards/rolling-cards.js?v={CARDS_PAUSED_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
+    fail("rolling card paused-default release cache version is missing")
 runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
 if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
