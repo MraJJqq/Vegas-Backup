@@ -116,3 +116,14 @@ test("suspend clears a queued follow-up so resume does not replay stale work",as
   assert.equal(refreshCalls,1);
   coordinator.destroy();
 });
+
+
+test("maintenance result counts per-series update and backfill failures",async()=>{
+  const controller={refreshAll:async()=>({total:22,updated:20,failed:2,interrupted:false}),suspend(){},resume(){},destroy(){}};
+  const backfill={requestFullScan:async()=>({total:110,failed:3,failedKeys:["A:1H","B:4H","C:D"],interrupted:false}),suspend(){},resume(){},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
+  const result=await coordinator.run("open");
+  assert.deepEqual(result.failures,{inventory:0,update:2,backfill:3});
+  assert.equal(result.failed,5);
+  coordinator.destroy();
+});
