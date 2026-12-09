@@ -177,6 +177,13 @@ function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
   isHistoryCacheConsistent(snapshot,valid,tf)&&
   findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
+function isEmaRestoreSourceReady(snapshot,rows,tf){
+ const valid=normalize(rows,tf),closedCount=valid.reduce((count,row)=>count+(isClosedCandle(row,tf)?1:0),0);
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&closedCount>=Math.min(...EMA_PERIODS)&&
+  snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===(valid[0]?.t??null)&&
+  snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&isHistoryCacheConsistent(snapshot,valid,tf)&&
+  findCandleGaps(valid,tf).length===0;
+}
 function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
  return !!snapshot&&snapshot.cacheMode==="indexeddb"&&isEmaSourceReady(snapshot,valid,tf,now)&&snapshot.historyBoundaryReached===true&&
@@ -270,8 +277,8 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
   const done=()=>{
    if(finished||ready!==3)return;
    finished=true;
-   if(getEmaReadiness(historyMeta,rows,tf)==="unavailable"){resolve(null);return}
-   if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
+   if(!isEmaRestoreSourceReady(historyMeta,rows,tf)){resolve(null);return}
+   if(!meta||meta.version!==EMA_VERSION||!(meta.valid===true||meta.invalidationReason==="local-history-not-ready")||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
       meta.newestClose!==rows[rows.length-1].c||!sameCandleSnapshot(meta.newestCandleSnapshot,rows[rows.length-1])||
       meta.sourceSignature!==emaSourceSignature(rows)||meta.closedSourceSignature!==closedEmaSourceSignature(rows,tf)||!Array.isArray(records)||records.length!==rows.length){resolve(null);return}
@@ -389,14 +396,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
     if(getEmaReadiness(snapshot,sourceRows,tf)==="unavailable"){
-     await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(error){reject(error);return}
-      const store=tx.objectStore(META_STORE),req=store.get("ema|"+key);
-      req.onsuccess=()=>{if(req.result)store.put({...req.result,valid:false,invalidatedAt:Date.now(),invalidationReason:"local-history-not-ready"})};
-      req.onerror=()=>{try{tx.abort()}catch(_){}};
-      tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("EMA local-history invalidation failed"));
-     });
      onState({status:"ema-deferred-history-incomplete",key,historyBoundaryReached:snapshot.historyBoundaryReached===true});
-     return {status:"deferred",updated:false,deferred:true,reason:"local-history-not-ready"};    }
+     return {status:"deferred",updated:false,deferred:true,reason:"local-history-not-ready"};
+    }
     let result=full?await ensureEmaSeries(key,sourceRows,db):await updateLatestEma(key,sourceRows,db);
     if(result===false)throw new Error("EMA cache update was not persisted");
     // Independently verify the entire persisted series. If an incremental prior value
@@ -1018,26 +1020,42 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    await restoreEmaRepairTasks();
    const cached=await read(key);if(!current(token)||!canWork())return false;
    const cachedRows=merge(cached.candles);
-   if(cachedRows.length)candles=sameSelectedSeries?retainActiveRows(c,tf,cachedRows):cachedRows;
-   else if(!sameSelectedSeries)candles=[];
-   if(candles.length)loadedKey=key;else if(!sameSelectedSeries)loadedKey=null;
+   // Keep the currently displayed series intact until the target series has valid rows.
+   // Never relabel or render the previous series as the newly selected symbol/timeframe.
+   if(cachedRows.length){
+    candles=sameSelectedSeries?retainActiveRows(c,tf,cachedRows):cachedRows;
+    loadedKey=key;
+   }
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
-   if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
-   onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
-   const cachedEma=await readEmaSeries(key,candles,await getDB());
+   onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
+   const cachedEma=cachedRows.length?await readEmaSeries(key,cachedRows,await getDB()):null;
    if(!current(token)||!canWork())return false;
-   if(candles.length)render(candles,token,tf,cachedEma||null);
+   if(cachedRows.length)render(candles,token,tf,cachedEma||null,false,false);
    if(tf==="2H"){
-    try{const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");if(!current(token)||!canWork())return false;await write(oneKey,hourlyLatest,false,"two-hour-live-seed");const oneSnapshot=await read(oneKey);twoHourHourly=merge(oneSnapshot.candles).slice(-12);const emaResult=await updateEmaCache(oneKey,oneSnapshot.candles);if(emaResult.status==="failed")throw new Error("1H EMA cache failed during 2H live seed");render(candles,token,tf)}
+    try{const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");if(!current(token)||!canWork())return false;await write(oneKey,hourlyLatest,false,"two-hour-live-seed");const oneSnapshot=await read(oneKey);twoHourHourly=merge(oneSnapshot.candles).slice(-12);const emaResult=await updateEmaCache(oneKey,oneSnapshot.candles);if(emaResult.status==="failed")throw new Error("1H EMA cache failed during 2H live seed");if(loadedKey===key&&candles.length)render(candles,token,tf)}
     catch(error){onState({symbol,contract:c,timeframe:tf,status:"2h-live-seed-failed",error:String(error?.message||error)})}
    }
    subscribe();
    // Fetch/render the active series independently before background full-history pagination.
    // Every symbol/timeframe selection must bypass the 60s latest-request throttle.
-   await updateLatest(c,tf,token,true);
+   await updateLatest(c,tf,token,true,cached);
    if(!current(token)||!canWork())return false;
+   // A same-series in-flight request may have been started under an older selection token.
+   // Re-read and render its verified result under the current token if that request could not render.
+   if(loadedKey!==key){
+    const latestSnapshot=await read(key);
+    if(!current(token)||!canWork())return false;
+    const latestRows=merge(latestSnapshot.candles);
+    if(latestRows.length){
+     const latestEma=await readEmaSeries(key,latestRows,await getDB());
+     if(!current(token)||!canWork())return false;
+     if(!latestEma)frame?.contentWindow?.setVegasEmaCandles?.([],{});
+     candles=latestRows;loadedKey=key;complete=isHistorySnapshotVerified(latestSnapshot,latestRows,tf);
+     render(candles,token,tf,latestEma||null);
+    }
+   }
    startHistoryQueue(forceLatest);
-   return candles.length>0
+   return loadedKey===key&&candles.length>0
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
