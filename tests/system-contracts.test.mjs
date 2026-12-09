@@ -267,15 +267,12 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("WebSocket reconnect performs one REST recovery after subscription acknowledgement", async () => {
-  const controller = await source("kline/gate-kline-controller.js");
-  assert.match(controller, /wsRecoveryPending=false/);
-  assert.match(controller, /socket\.onclose=\(\)=>\{if\(ws===socket\)\{wsRecoveryPending=true/);
-  assert.match(controller, /if\(wsRecoveryPending&&!recoveryStarted\)/);
-  assert.match(controller, /updateLatest\(recoveryContract,recoveryTimeframe,recoverySelection,true\)/);
-  assert.match(controller, /websocket-reconnect-rest-recovery-completed/);
-  assert.match(controller, /websocket-reconnect-rest-recovery-failed/);
-  assert.match(controller, /void updateLatest\(c,tf,token,true\);wsRecoveryPending=true;closeWS\(\)/);
+test("global WebSocket reconnect triggers REST reconciliation after all subscriptions are acknowledged", async () => {
+  const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
+  assert.match(manager,/websocket-subscriptions-ready/);
+  assert.match(manager,/onResync\(\)/);
+  assert.match(manager,/websocket-reconnect-scheduled/);
+  assert.match(runtime,/onResync:\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(null,\{force:true\}\)\}/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
@@ -306,9 +303,10 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /sameEmaSourceRows\(candles,latestRows,tf\)/);
   assert.match(controller, /const currentRows=normalize\(candles,tf\),currentEma=await readEmaSeries\(key,currentRows,db\)/);
   assert.match(controller, /timezone=utc8/);
-  assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
-  assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
-  assert.match(controller, /normalize\(message\.result,"1H"\)/);
+  assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
+  assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
+  assert.match(controller, /aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
+  assert.match(controller, /aggregateDailyLive\(dailyHourly\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /displayedEmaKey===seriesKey/);
@@ -468,33 +466,38 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
 });
 
 
-test("five-minute Gate latest patrol checks all 22 instruments across all five periods with bounded concurrency", async () => {
-  const controller = await source("kline/gate-kline-controller.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
-  const runtime = await source("modules/v9-runtime.js");
-  assert.match(controller, /async function refreshAll\(inventory=null\)/);
-  assert.match(controller, /buildPatrolPlan\(instruments,symbol,timeframe\)/);
-  assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true,inventory\?\.get\(task\.key\)\|\|null\)/);
-  assert.match(controller, /Math\.min\(2,plan\.length\)/);
-  assert.match(controller, /latest-patrol-finished/);
-  assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
-  assert.match(controller, /latestPatrolOffset/);
-  assert.match(controller, /refreshAllRequested=true/);
-  assert.match(controller, /async function queueEmaRepair\(key,error\)/);
-  assert.match(controller, /async function runEmaRepairQueue\(\)/);
-  assert.match(controller, /emaRepair\|/);
-  assert.match(controller, /EMA persistence failed independent read-back verification/);
-  const maintenance = await source("kline/maintenance-coordinator.js");
-  assert.match(maintenance, /controller\.refreshAll\(inventory\)/);
-  assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
-  assert.match(runtime, /maintenance\.run\(\)/);
-  assert.match(runtime, /void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
-  assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
-  assert.match(runtime, /if\(INSTRUMENTS\.length!==22/);
+test("all-series subscriptions replace the recurring latest REST patrol", async () => {
+  const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v9-backfill-system.js");
+  const runtime=await source("modules/v9-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
+  assert.match(controller,/async function refreshAll\(inventory=null,options=\{\}\)/);
+  assert.match(controller,/buildPatrolPlan\(instruments,symbol,timeframe\)/);
+  assert.match(controller,/options\.force!==true/);
+  assert.match(controller,/Math\.min\(2,plan\.length\)/);
+  assert.match(controller,/latest-patrol-finished/);
+  assert.match(controller,/latestPatrolOffset/);
+  assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
+  assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\]\]/);
+  assert.match(controller,/aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
+  assert.match(controller,/aggregateDailyLive\(dailyHourly\)/);
+  assert.match(controller,/daily-live-seed/);
+  assert.match(manager,/buildGateSubscriptionPlan/);
+  assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
+  assert.doesNotMatch(runtime,/createLatestPatrolScheduler/);
+  assert.match(runtime,/subscriptionManager\.start\(\)/);
+  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
+  assert.match(controller,/async function queueEmaRepair\(key,error\)/);
+  assert.match(controller,/async function runEmaRepairQueue\(\)/);
+  assert.match(controller,/emaRepair\|/);
+  assert.match(controller,/EMA persistence failed independent read-back verification/);
+  const maintenance=await source("kline/maintenance-coordinator.js");
+  assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
+  assert.match(maintenance,/backfill\.requestFullScan\(reason\)/);
+  assert.match(runtime,/maintenance\.run\(\)/);
+  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
+  assert.match(runtime,/if\(INSTRUMENTS\.length!==22/);
 });
-
 
 test("cross-tab Gate deduplication shares only active requests and never completed responses", async () => {
   const cache = await source("kline/cross-tab-request-cache.js");

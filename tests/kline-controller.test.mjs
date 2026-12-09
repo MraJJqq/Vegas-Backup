@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, aggregateDaily, aggregateDailyLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { websocketReconnectDelay } = await import("../kline/gate-websocket-subscriptions.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
@@ -197,45 +198,20 @@ test("same-timestamp merge uses request-start provenance so a newer REST correct
   assert.equal(mergeCandleRows([oldRest], [websocket])[0].c, websocket.c);
 });
 
-test("WebSocket candle freshness watchdog has a bounded threshold", () => {
-  assert.equal(WS_CANDLE_STALE_MS, 5 * 60 * 1000);
-  assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS - 1), false);
-  assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS), true);
-});
-
-test("switching symbols resets the WebSocket candle freshness baseline", async () => {
-  const oldNow = Date.now, oldFetch = globalThis.fetch, oldSetInterval = globalThis.setInterval;
-  let now = oldNow();
-  const watchdogs = [], states = [];
-  Date.now = () => now;
-  globalThis.setInterval = (fn, delay, ...args) => {
-    const handle = oldSetInterval(fn, delay, ...args);
-    if (delay === 20000) watchdogs.push(fn);
-    return handle;
-  };
-  globalThis.fetch = async () => {
-    const current = Math.floor(now / 3600000) * 3600;
-    return response([candle(current - 2 * hour), candle(current - hour), candle(current)]);
-  };
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+test("controller accepts realtime candles through the global subscription handoff", async () => {
+  const contract = "SIM_GLOBAL_INGEST_USDT", key = "gate-usdt:" + contract + ":1H";
+  const now = Math.floor(Date.now() / 3600000) * 3600;
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => response([candle(now - 2 * hour), candle(now - hour), candle(now)]);
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
   try {
-    await controller.select("SIM_FRESH_A", "SIM_FRESH_A_USDT", "1H");
-    const socket = TestWebSocket.instances.at(-1);
-    socket.open();
-    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
-    now += WS_CANDLE_STALE_MS + 1000;
-    await controller.select("SIM_FRESH_B", "SIM_FRESH_B_USDT", "1H");
-    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
-    socket.message({ channel: "futures.pong", event: "pong" });
-    assert.ok(watchdogs.length >= 2, "WebSocket heartbeat and freshness watchdog must be installed");
-    watchdogs.at(-1)();
-    assert.equal(states.some(state => state.status === "websocket-candle-stale"), false, "the new subscription must not inherit the previous symbol's stale timer");
-  } finally {
-    controller.destroy();
-    Date.now = oldNow;
-    globalThis.fetch = oldFetch;
-    globalThis.setInterval = oldSetInterval;
-  }
+    await controller.select("SIM_GLOBAL_INGEST", contract, "1H");
+    assert.equal(typeof controller.ingestRealtime, "function");
+    assert.equal(await controller.ingestRealtime(contract, "1H", [{n:"1h_"+contract,t:now,o:150,h:153,l:148,c:152,v:5}]), true);
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const row = await readStore("candleRows", key + "|" + now);
+    assert.equal(row?.c, 152);
+  } finally { controller.destroy(); globalThis.fetch = oldFetch; }
 });
 
 test("same-timestamp merge keeps the newer WebSocket candle over a later stale REST response", () => {
@@ -264,12 +240,7 @@ test("a stale REST response cannot overwrite a WebSocket candle already persiste
   try {
     const selecting = controller.select("SIM_REST_WS_RACE", contract, "1H");
     await wait(requested);
-    const socket = TestWebSocket.instances.at(-1);
-    assert.ok(socket, "WebSocket must be active while REST is pending");
-    socket.open();
-    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
-      n: "1h_" + contract, t: current, o: 150, h: 153, l: 148, c: 152, v: 5
-    }] });
+    assert.equal(await controller.ingestRealtime(contract, "1H", [{n:"1h_"+contract,t:current,o:150,h:153,l:148,c:152,v:5}]), true);
     await new Promise(resolve => setTimeout(resolve, 900));
     const liveRow = await readStore("candleRows", key + "|" + current);
     assert.equal(liveRow?.c, 152, "the newer WebSocket row must reach IndexedDB before REST resolves");
@@ -502,51 +473,51 @@ test("2H aggregation emits only complete closed 1H pairs across UTC boundary", (
   assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
 });
 
-test("2H controller subscribes to Gate 1H websocket, renders live candles, and persists only closed 2H bars", async () => {
-  const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
-  const start = utc("2026-11-21T22:00:00Z");
-  const oldFetch = globalThis.fetch, oldNow = Date.now;
-  let rendered = [], emaRendered = [], emaValuesRendered = null;
-  const frame = { contentWindow: {
-    setCandles: rows => { rendered = rows; },
-    setVegasEmaCandles: (rows, values) => { emaRendered = rows; emaValuesRendered = values; },
-    setHistoryStatus: () => {}
-  }};
-  const controller = createGateKlineController({ frame, instruments: [{ symbol: "SIM_WS_2H", gateContract: contract }], isHidden: () => false, enableHistoryBackfill: false });
-  Date.now = () => Date.parse("2026-11-21T22:30:00Z");
-  globalThis.fetch = async () => response([candle(start - 2 * hour, 90), candle(start - hour, 95), candle(start, 100)]);
-  try {
-    await controller.select("SIM_WS_2H", contract, "2H");
-    const socket = TestWebSocket.instances.at(-1);
-    assert.ok(socket, "controller creates a websocket for 2H");
-    socket.open();
-    assert.ok(socket.sent.some(item => item.event === "subscribe" && item.payload[0] === "1h" && item.payload[1] === contract), "2H subscribes to Gate 1H updates");
-    Date.now = () => Date.parse("2026-11-21T22:30:01Z");
-    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start, o: 100, h: 105, l: 98, c: 104, v: 2 }] });
-    await new Promise(resolve => setTimeout(resolve, 900));
-    assert.equal(rendered.find(row => row.t === start)?.c, 104, "first hourly update appears in the provisional 2H candle after local persistence");
-    Date.now = () => Date.parse("2026-11-21T23:30:00Z");
-    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + hour, o: 104, h: 108, l: 102, c: 107, v: 3 }] });
-    await new Promise(resolve => setTimeout(resolve, 900));
-    assert.equal(rendered.find(row => row.t === start)?.c, 107, "second hourly update refreshes the same 2H candle after local persistence");
-    Date.now = () => Date.parse("2026-11-22T00:05:00Z");
-    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
-    await new Promise(resolve => setTimeout(resolve, 900));
-    assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally from local hourly cache");
-    assert.ok(emaRendered.length > 0, "2H overlay stays aligned with the displayed K-line series");
-    assert.equal(emaValuesRendered, null, "2H EMA values remain absent until the exchange-history boundary is verified");
-    await new Promise(resolve => setTimeout(resolve, 900));
-    const closed = await readStore("candleRows", key + "|" + start);
-    const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
-    assert.equal(closed?.c, 107, "closed 2H candle is persisted");
-    assert.equal(provisional, null, "unclosed 2H candle is not persisted");
-  } finally {
-    controller.destroy();
-    globalThis.fetch = oldFetch;
-    Date.now = oldNow;
-  }
+test("global 1H subscription updates live 2H rendering and persists only closed 2H bars", async () => {
+  const contract="SIM_WS_2H_USDT",key="gate-usdt:"+contract+":2H",start=utc("2026-11-21T22:00:00Z");
+  const oldFetch=globalThis.fetch,oldNow=Date.now;let rendered=[],emaRendered=[];
+  const frame={contentWindow:{setCandles:rows=>{rendered=rows},setVegasEmaCandles:rows=>{emaRendered=rows},setHistoryStatus:()=>{}}};
+  const controller=createGateKlineController({frame,instruments:[{symbol:"SIM_WS_2H",gateContract:contract}],isHidden:()=>false,enableHistoryBackfill:false});
+  Date.now=()=>Date.parse("2026-11-21T22:30:00Z");
+  globalThis.fetch=async()=>response([candle(start-2*hour,90),candle(start-hour,95),candle(start,100)]);
+  try{
+    await controller.select("SIM_WS_2H",contract,"2H");
+    Date.now=()=>Date.parse("2026-11-21T22:30:01Z");
+    await controller.ingestRealtime(contract,"1H",[{n:"1h_"+contract,t:start,o:100,h:105,l:98,c:104,v:2}]);
+    await new Promise(resolve=>setTimeout(resolve,900));
+    assert.equal(rendered.find(row=>row.t===start)?.c,104);
+    Date.now=()=>Date.parse("2026-11-21T23:30:00Z");
+    await controller.ingestRealtime(contract,"1H",[{n:"1h_"+contract,t:start+hour,o:104,h:108,l:102,c:107,v:3}]);
+    await new Promise(resolve=>setTimeout(resolve,900));
+    assert.equal(rendered.find(row=>row.t===start)?.c,107);
+    Date.now=()=>Date.parse("2026-11-22T00:05:00Z");
+    await controller.ingestRealtime(contract,"1H",[{n:"1h_"+contract,t:start+2*hour,o:107,h:109,l:106,c:108,v:1}]);
+    await new Promise(resolve=>setTimeout(resolve,900));
+    assert.ok(rendered.some(row=>row.t===start+2*hour));
+    assert.ok(emaRendered.length>0);
+    assert.equal((await readStore("candleRows",key+"|"+start))?.c,107);
+    assert.equal(await readStore("candleRows",key+"|"+(start+2*hour)),null);
+  }finally{controller.destroy();globalThis.fetch=oldFetch;Date.now=oldNow;}
 });
 
+test("UTC+8 daily candles aggregate only complete 24-hour hourly source pairs",()=>{
+ const start=utc("2026-11-20T16:00:00Z"),rows=Array.from({length:24},(_,index)=>candle(start+index*hour,100+index));
+ const closed=aggregateDaily(rows,Date.parse("2026-11-21T16:00:00Z"));
+ assert.equal(closed.length,1);
+ assert.equal(closed[0].t,start);
+ assert.equal(closed[0].o,100);
+ assert.equal(closed[0].c,124);
+ assert.equal(closed[0].v,24);
+ assert.deepEqual(aggregateDaily(rows.slice(1),Date.parse("2026-11-21T16:00:00Z")),[]);
+});
+test("UTC+8 daily live candle requires its opening hourly candle",()=>{
+ const start=utc("2026-11-20T16:00:00Z"),rows=Array.from({length:24},(_,index)=>candle(start+index*hour,100+index));
+ const live=aggregateDailyLive(rows,Date.parse("2026-11-21T15:30:00Z"));
+ assert.equal(live.length,1);
+ assert.equal(live[0].t,start);
+ assert.equal(live[0].c,124);
+ assert.equal(aggregateDailyLive(rows.slice(1),Date.parse("2026-11-21T15:30:00Z")).length,0);
+});
 test("retry backoff grows exponentially and caps at five minutes", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(historyRetryDelay), [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
 });
