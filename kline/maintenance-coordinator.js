@@ -8,6 +8,13 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     value=>({status:"fulfilled",value}),
     reason=>({status:"rejected",reason})
   );
+  const failureCount=result=>{
+    if(!result||result.status==="rejected")return 1;
+    const value=result.value;
+    if(!value||typeof value!=="object")return 0;
+    const failures=Number.isFinite(Number(value.failed))?Math.max(0,Number(value.failed)):0;
+    return failures+(value.engineFailed&&failures===0?1:0)+(value.interrupted&&!value.skipped&&failures===0&&!value.engineFailed?1:0);
+  };
 
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
     if(resuming) await controller.resume();
@@ -33,7 +40,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
       inventory:inventoryResult,
       update,
       backfill:backfillResult,
-      failed:[update,backfillResult].filter(item=>item.status==="rejected").length
+      failures:{inventory:inventoryResult.status==="rejected"?1:0,update:failureCount(update),backfill:failureCount(backfillResult)},
+      failed:(inventoryResult.status==="rejected"?1:0)+failureCount(update)+failureCount(backfillResult)
     };
   }
 
