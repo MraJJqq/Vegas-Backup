@@ -171,8 +171,10 @@ if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_
 if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
         "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
         "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
-        "refreshCardQuotes();runKlineMaintenance()" not in runtime):
-    fail("runtime must coordinate latest-candle updates and independent full-history backfill through one maintenance lifecycle")
+        "selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance()" not in runtime or
+        "void maintenance.resume()" not in runtime or
+        "refreshCardQuotes();runKlineMaintenance()" in runtime):
+    fail("runtime must coordinate startup/resume K-line maintenance and independent full-history backfill without a five-minute K-line patrol")
 if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
     fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
