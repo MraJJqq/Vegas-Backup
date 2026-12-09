@@ -71,7 +71,7 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
   assert.match(lifecycle[0], /"unavailable"/);
   assert.match(lifecycle[0], /"provisional"/);
   assert.match(lifecycle[0], /"verified"/);
-  assert.match(source, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"/,
+  assert.match(source, /isEmaRestoreSourceReady\(historyMeta,rows,tf\)/,
     "contiguous local history may provide provisional EMA while independent backfill continues");
   assert.match(source, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"/);
   assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)==="unavailable"/);
@@ -92,8 +92,12 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
-  assert.match(source, /setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/,
-    "a symbol/timeframe switch explicitly clears the previous overlay");
+  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
+    "a symbol/timeframe switch renders only the target series cache and its matching EMA");
+  assert.match(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\)/,
+    "fallback recovery clears the old overlay only when target EMA cannot be restored");
+  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
+    "the target series is rendered with its own cached EMA");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
 
