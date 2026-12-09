@@ -829,7 +829,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("EMA cache remains absent while contiguous local history has no exchange-boundary proof", async () => {
+test("EMA cache builds from continuous local history before exchange-boundary proof", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -841,14 +841,18 @@ test("EMA cache remains absent while contiguous local history has no exchange-bo
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
-    assert.equal((await readSeries("emaRows", key)).length, 0);
+    let emaMeta = await readStore("seriesMeta", "ema|" + key);
+    assert.equal(emaMeta?.valid, true, "continuous local history must create a valid EMA cache before boundary proof");
+    assert.equal((await readSeries("emaRows", key)).length, initial.length);
+    const historyMeta = await readStore("seriesMeta", key);
+    assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache validity must remain separate from exchange-history completion");
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
-      "adding more local history still does not substitute for an exchange-boundary proof");
-    assert.equal((await readSeries("emaRows", key)).length, 0);
+    emaMeta = await readStore("seriesMeta", "ema|" + key);
+    assert.equal(emaMeta?.valid, true, "local history extension must rebuild and preserve the EMA cache");
+    assert.equal(emaMeta.candleCount, rows.length);
+    assert.equal((await readSeries("emaRows", key)).length, rows.length);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -910,7 +914,15 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     const proofMetaDB = await openTestDB();
     await new Promise((resolve, reject) => {
       const tx = proofMetaDB.transaction(["seriesMeta"], "readwrite");
-      tx.objectStore("seriesMeta").delete(key);
+      const store = tx.objectStore("seriesMeta");
+      store.delete(key);
+      const emaMetaRequest = store.get("ema|" + key);
+      emaMetaRequest.onsuccess = () => {
+        const emaMeta = emaMetaRequest.result;
+        delete emaMeta.historyBoundaryProof;
+        delete emaMeta.historyBoundaryStatus;
+        store.put(emaMeta);
+      };
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA history metadata removal failed"));
     });
@@ -928,7 +940,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     });
     try {
       await second.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
-      assert.ok(restoredEma, "verified EMA cache must restore without relying on current K-line history metadata");
+      assert.ok(restoredEma, "self-consistent EMA cache must restore even when its boundary proof and current K-line history metadata are absent");
       for (const period of [12, 36, 43, 144, 169, 576, 676]) {
         assert.equal(restoredEma[String(period)].length, rows.length,
           "self-contained verified cache restores EMA" + period + " after history metadata is unavailable");
@@ -1119,7 +1131,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("EMA cache is not generated or persisted before the exchange-history boundary is verified", async () => {
+test("EMA cache is generated from sufficient continuous local history without boundary proof", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1135,10 +1147,13 @@ test("EMA cache is not generated or persisted before the exchange-history bounda
   });
   try {
     await controller.select("SIM_EMA_REUSE", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
-      "local continuity alone must not authorize EMA metadata");
-    assert.equal((await readSeries("emaRows", key)).length, 0,
-      "local continuity alone must not persist EMA values");
+    const meta = await readStore("seriesMeta", "ema|" + key);
+    assert.equal(meta?.valid, true, "sufficient continuous IndexedDB history must authorize a provisional EMA cache");
+    const historyMeta = await readStore("seriesMeta", key);
+    assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache creation must not claim exchange-history completion");
+    assert.equal((await readSeries("emaRows", key)).length, rows.length,
+      "all locally available EMA records must be persisted and independently readable");
+    assert.ok(await readStore("emaRows", key + "|" + expectedLatestCandleTimestamp("1H")));
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;

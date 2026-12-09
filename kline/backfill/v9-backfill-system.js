@@ -1,5 +1,5 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-cache-first-20261209-3";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-cache-first-20261209-4";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 

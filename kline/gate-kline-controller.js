@@ -177,6 +177,16 @@ function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
   isHistoryCacheConsistent(snapshot,valid,tf)&&
   findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
+// Local EMA eligibility is intentionally independent of exchange-history boundary proof.
+// It requires a durable, continuous, current local series with enough closed candles.
+export function isEmaLocalSourceReady(snapshot,rows,tf,now=Date.now()){
+ const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
+ const closedCount=valid.reduce((count,row)=>count+(isClosedCandle(row,tf,now)?1:0),0);
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&valid.length===rows.length&&valid.length>0&&
+  closedCount>=Math.min(...EMA_PERIODS)&&snapshot.candleCount===valid.length&&
+  snapshot.oldestTimestamp===oldestTimestamp&&snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&
+  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
+}
 function isEmaCacheReadSourceReady(rows,tf){
  const valid=normalize(rows,tf),closedCount=valid.reduce((count,row)=>count+(isClosedCandle(row,tf)?1:0),0);
  return valid.length===rows.length&&valid.length>0&&closedCount>=Math.min(...EMA_PERIODS)&&
@@ -224,6 +234,18 @@ export function aggregate2HLive(rows,now=Date.now()){
 function openDB(){return new Promise((resolve,reject)=>{if(!("indexedDB"in window))return reject(new Error("IndexedDB unavailable; durable K-line cache cannot start"));const q=indexedDB.open(DB_NAME,DB_VERSION);q.onupgradeneeded=()=>{const db=q.result;if(!db.objectStoreNames.contains(STORE)){const rows=db.createObjectStore(STORE,{keyPath:"id"});rows.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META_STORE))db.createObjectStore(META_STORE,{keyPath:"id"});if(!db.objectStoreNames.contains(EMA_STORE)){const ema=db.createObjectStore(EMA_STORE,{keyPath:"id"});ema.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LEGACY_STORE))db.createObjectStore(LEGACY_STORE,{keyPath:"id"})};q.onsuccess=()=>{q.result.onversionchange=()=>q.result.close();resolve(q.result)};q.onerror=()=>reject(q.error||new Error("IndexedDB open failed"));q.onblocked=()=>reject(new Error("IndexedDB upgrade blocked"))})}
 function isClosedCandle(row,tf,now=Date.now()){return !!row&&row.t<=expectedLatestCandleTimestamp(tf,now)}
 export function closedEmaSourceSignature(rows,tf){return emaSourceSignature(rows.filter(row=>isClosedCandle(row,tf)))}
+function sameEmaSourceRows(actualRows,expectedRows,tf,now=Date.now()){
+ const actual=normalize(actualRows,tf),expected=normalize(expectedRows,tf);
+ if(actual.length!==expected.length)return false;
+ return actual.every((row,index)=>{
+  const other=expected[index];
+  if(!other||row.t!==other.t)return false;
+  if(isClosedCandle(row,tf,now)||isClosedCandle(other,tf,now))
+   return row.o===other.o&&row.h===other.h&&row.l===other.l&&row.c===other.c&&row.v===other.v;
+  // The latest open candle may change without changing the closed-candle EMA source.
+  return true;
+ });
+}
  // EMA depends only on closed-candle closes. An in-progress candle may change
  // OHLCV repeatedly without invalidating the durable EMA series.
  export function isEmaCacheMetadataCompatible(meta,rows,tf){
@@ -253,7 +275,7 @@ async function ensureEmaSeries(key,rows,db,snapshot=null){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
  const tf=key.slice(key.lastIndexOf(":")+1);
  const cached=await readEmaSeries(key,rows,db,true);if(cached)return cached;
- if(!snapshot||getEmaReadiness(snapshot,rows,tf)!=="verified")return false;
+ if(!isEmaLocalSourceReady(snapshot,rows,tf))return false;
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
   const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),rowsByTime=new Map(rows.map(row=>[row.t,row]));
@@ -283,14 +305,14 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
  const tf=key.slice(key.lastIndexOf(":")+1);
  return new Promise(resolve=>{
-  let tx,meta=null,historyMeta=null,records=null,ready=0,finished=false;
+  let tx,meta=null,records=null,ready=0,finished=false;
   const done=()=>{
-   if(finished||ready!==3)return;
+   if(finished||ready!==2)return;
    finished=true;
-   const cacheProofValid=meta?.version===EMA_VERSION&&isValidHistoryBoundaryProof(meta.historyBoundaryProof,{key,timeframe:tf,oldestTimestamp:rows[0]?.t??null,status:meta.historyBoundaryStatus});
-   const legacyProofValid=meta?.version===5&&isEmaHistoryReady(historyMeta,rows,tf);
-   if(!isEmaCacheReadSourceReady(rows,tf)||(!cacheProofValid&&!legacyProofValid)) {resolve(null);return}
-   if(!meta||!(meta.valid===true)||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
+   // A complete, self-consistent EMA cache is displayable without an exchange-boundary
+   // proof. Boundary proof remains mandatory for generating/rebuilding EMA from history.
+   if(!isEmaCacheReadSourceReady(rows,tf)) {resolve(null);return}
+   if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
       !isEmaCacheMetadataCompatible(meta,rows,tf)||!Array.isArray(records)||records.length!==rows.length){resolve(null);return}
    records.sort((a,b)=>a.t-b.t);
@@ -312,17 +334,17 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
-  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),metaReq=metaStore.get("ema|"+key),historyReq=metaStore.get(key),rowsReq=store.index("series").getAll(key);
+  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),metaReq=metaStore.get("ema|"+key),rowsReq=store.index("series").getAll(key);
   metaReq.onsuccess=()=>{meta=metaReq.result||null;ready++;done()};
-  historyReq.onsuccess=()=>{historyMeta=historyReq.result||null;ready++;done()};
   rowsReq.onsuccess=()=>{records=rowsReq.result||[];ready++;done()};
-  metaReq.onerror=historyReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
+  metaReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
 async function loadOrRebuildEmaSeries(key,rows,snapshot,db){
  let values=await readEmaSeries(key,rows,db);
- if(values||!db||getEmaReadiness(snapshot,rows,key.slice(key.lastIndexOf(":")+1))!=="verified")return values;
+ const tf=key.slice(key.lastIndexOf(":")+1);
+ if(values||!db||!isEmaLocalSourceReady(snapshot,rows,tf))return values;
  const rebuilt=await ensureEmaSeries(key,rows,db,snapshot);
  if(!rebuilt)return null;
  return readEmaSeries(key,rows,db,true);
@@ -414,9 +436,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
     const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
-    if(getEmaReadiness(snapshot,sourceRows,tf)!=="verified"){
-     onState({status:"ema-deferred-history-incomplete",key,historyBoundaryReached:snapshot.historyBoundaryReached===true});
-     return {status:"deferred",updated:false,deferred:true,reason:"local-history-not-ready"};
+    const readiness=getEmaReadiness(snapshot,sourceRows,tf);
+    if(!isEmaLocalSourceReady(snapshot,sourceRows,tf)){
+     onState({status:"ema-deferred-local-source-incomplete",key,readiness,historyBoundaryReached:snapshot.historyBoundaryReached===true,candleCount:sourceRows.length});
+     return {status:"deferred",updated:false,deferred:true,reason:"local-source-not-ready",readiness};
     }
     let result=full?await ensureEmaSeries(key,sourceRows,db,snapshot):await updateLatestEma(key,sourceRows,db,snapshot);
     if(result===false)throw new Error("EMA cache update was not persisted");
@@ -429,7 +452,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      verified=await readEmaSeries(key,sourceRows,db);
     }
     if(!verified)throw new Error("EMA full-series independent verification failed");
-    return {status:"updated",updated:true,deferred:false};   }catch(error){
+    onState({status:"ema-cache-updated",key,readiness,candleCount:sourceRows.length,historyBoundaryReached:snapshot.historyBoundaryReached===true});
+    return {status:"updated",updated:true,deferred:false,readiness};   }catch(error){
     markDBUnavailable(error);
     onState({status:"ema-cache-write-failed",key,error:String(error?.message||error),repairRequired:true});
     void queueEmaRepair(key,error);
@@ -1045,7 +1069,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
   // EMA handoff requires a contiguous, current local series and independent
   // cache verification. Exchange-boundary completion remains a separate status.
-  if(getEmaReadiness(snapshot,rows,tf)==="unavailable"){
+  if(!isEmaLocalSourceReady(snapshot,rows,tf)){
    if(contract===nextContract&&timeframe===tf){
     candles=retainActiveRows(nextContract,tf,rows);loadedKey=key;complete=false;
     render(candles,selection,tf,null,true);
@@ -1090,8 +1114,23 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(cachedRows.length){
     void (async()=>{
      try{
-      const db=await getDB(),cachedEma=await loadOrRebuildEmaSeries(key,cachedRows,cached,db);
-      if(!current(token)||!canWork()||!cachedEma||loadedKey!==key||!areCandleSeriesEqual(candles,cachedRows,tf))return;
+      const db=await getDB(),latestSnapshot=await read(key),latestRows=normalize(latestSnapshot.candles||[],tf);
+      let cachedEma=await loadOrRebuildEmaSeries(key,latestRows,latestSnapshot,db);
+      if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,latestRows,tf))return;
+      // Revalidate against the latest closed-candle boundary after the asynchronous load.
+      // This accepts open-candle price changes but rejects an EMA series that became stale
+      // when the formerly-open candle closed during the read.
+      if(db){
+       const currentRows=normalize(candles,tf),currentEma=await readEmaSeries(key,currentRows,db);
+       if(currentEma)cachedEma=currentEma;
+       else{
+        const currentSnapshot=await read(key),persistedRows=normalize(currentSnapshot.candles||[],tf);
+        if(!sameEmaSourceRows(currentRows,persistedRows,tf))return;
+        cachedEma=await loadOrRebuildEmaSeries(key,persistedRows,currentSnapshot,db);
+       }
+      }
+      if(!current(token)||!canWork()||loadedKey!==key||!cachedEma)return;
+      onState({status:"ema-cache-display-ready",key,candleCount:latestRows.length,source:"indexeddb"});
       render(candles,token,tf,cachedEma,false,false);
      }catch(error){onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)})}
     })();

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { EMA_PERIODS, calculateVegasEma, seedEmaValue, advanceEmaValue } from "../kline/ema-engine.js";
-import { closedEmaSourceSignature, isEmaCacheMetadataCompatible, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
+import { closedEmaSourceSignature, isEmaCacheMetadataCompatible, isEmaLocalSourceReady, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 
 test("EMA cache remains reusable while only the in-progress candle changes", () => {
@@ -77,8 +77,8 @@ test("diagnostics validate EMA record identity, closed-source signature and late
 });
 
 
-// Formal EMA eligibility requires a verified exchange-history boundary, not just local continuity.
-test("EMA calculation readiness requires a valid exchange-boundary proof", async () => {
+// Exchange-history completion remains proof-gated, while local EMA calculation uses its own readiness.
+test("EMA history completion remains proof-gated and local EMA eligibility is independent", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const ready = source.match(/function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
   assert.ok(ready, "EMA readiness predicate must exist");
@@ -99,12 +99,40 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
   assert.match(lifecycle[0], /"verified"/);
   assert.match(source, /isEmaCacheReadSourceReady\(rows,tf\)/,
     "cached EMA integrity is checked independently of current history metadata");
-  assert.match(source, /getEmaReadiness\(snapshot,sourceRows,tf\)!=="verified"/,
-    "provisional history must never authorize a new EMA calculation");
-  assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)!=="verified"/,
-    "full rebuilds must independently enforce verified history eligibility");
-  assert.match(source, /isValidHistoryBoundaryProof\(meta\.historyBoundaryProof/);
-  assert.match(source, /meta\?\.version===5&&isEmaHistoryReady\(historyMeta,rows,tf\)/);
+  const localReady = source.match(/export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(localReady, "local EMA calculation must have an independent readiness predicate");
+  assert.match(localReady[0], /snapshot\.cacheMode==="indexeddb"/);
+  assert.match(localReady[0], /closedCount>=Math\.min\(\.\.\.EMA_PERIODS\)/);
+  assert.match(localReady[0], /findCandleGaps\(valid,tf\)\.length===0/);
+  assert.match(localReady[0], /hasLatestCoverage\(valid,tf,now\)/);
+  assert.doesNotMatch(localReady[0], /historyBoundaryProof|isHistoryCacheConsistent|isEmaHistoryReady/,
+    "local EMA eligibility must not wait for exchange-history boundary proof");
+  assert.match(source, /if\(!isEmaLocalSourceReady\(snapshot,rows,tf\)\)return false/);
+  assert.doesNotMatch(source, /getEmaReadiness\(snapshot,sourceRows,tf\)!=="verified"/);
+  assert.doesNotMatch(source, /getEmaReadiness\(snapshot,rows,tf\)!=="verified"/);
+  const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
+  assert.ok(read, "cached EMA reader must exist");
+  assert.match(read[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
+  assert.doesNotMatch(read[0], /isValidHistoryBoundaryProof|isEmaHistoryReady|historyMeta/,
+    "displaying an internally verified EMA cache must not depend on exchange-boundary metadata");
+});
+
+
+test("continuous local IndexedDB history can build EMA before exchange-boundary proof", () => {
+  const now = Date.now(), step = 3600, latest = expectedLatestCandleTimestamp("1H", now);
+  const rows = Array.from({ length: 700 }, (_, index) => {
+    const t = latest - (699 - index) * step, c = 100 + index;
+    return { t, o: c, h: c + 1, l: c - 1, c, v: 10 };
+  });
+  const snapshot = {
+    cacheMode: "indexeddb", candleCount: rows.length,
+    oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t,
+    historyBoundaryReached: false, historyComplete: false
+  };
+  assert.equal(isEmaLocalSourceReady(snapshot, rows, "1H", now), true);
+  assert.equal(isEmaLocalSourceReady({ ...snapshot, candleCount: rows.length - 1 }, rows, "1H", now), false);
+  assert.equal(isEmaLocalSourceReady(snapshot, [rows[0], ...rows.slice(2)], "1H", now), false);
+  assert.equal(isEmaLocalSourceReady(snapshot, rows.slice(-5), "1H", now), false);
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
@@ -173,8 +201,8 @@ test("EMA cache rows are signed and routine reads avoid redundant full-history r
   const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
   assert.ok(read, "EMA cache reader must expose an explicit full-calculation verification mode");
   assert.match(read[0], /record\?\.valueSignature!==emaRecordSignature\(record\)/);
-  assert.match(read[0], /cacheProofValid=meta\?\.version===EMA_VERSION&&isValidHistoryBoundaryProof/);
-  assert.match(read[0], /legacyProofValid=meta\?\.version===5&&isEmaHistoryReady/);
+  assert.match(read[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
+  assert.doesNotMatch(read[0], /cacheProofValid|legacyProofValid|historyMeta/);
   assert.match(read[0], /if\(verifyCalculation\)\{[\s\S]*calculateEmaRows/);
   const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db,snapshot=null\)\{[\s\S]*?\n\}/);
   assert.ok(rebuild);

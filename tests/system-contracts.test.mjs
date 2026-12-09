@@ -296,9 +296,15 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
   assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /isEmaCacheReadSourceReady\(rows,tf\)/);
-  assert.match(controller, /cacheProofValid=meta\?\.version===EMA_VERSION&&isValidHistoryBoundaryProof/);
-  assert.match(controller, /legacyProofValid=meta\?\.version===5&&isEmaHistoryReady/);
-  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)!=="verified"\)\{/);
+  const cachedReader = controller.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
+  assert.ok(cachedReader, "EMA cache reader must exist");
+  assert.match(cachedReader[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
+  assert.doesNotMatch(cachedReader[0], /isValidHistoryBoundaryProof|isEmaHistoryReady|historyMeta/,
+    "valid cached EMA display must not depend on history-boundary proof");
+  assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
+  assert.match(controller, /if\(!isEmaLocalSourceReady\(snapshot,sourceRows,tf\)\)\{/);
+  assert.match(controller, /sameEmaSourceRows\(candles,latestRows,tf\)/);
+  assert.match(controller, /const currentRows=normalize\(candles,tf\),currentEma=await readEmaSeries\(key,currentRows,db\)/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
   assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
@@ -442,7 +448,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261208-01/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-01/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
