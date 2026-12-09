@@ -19,8 +19,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
     if(resuming) await controller.resume();
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
-    // A single device-local inventory seeds both engines. Writes and
-    // post-merge verification continue to read fresh persisted data.
+    // One device-local inventory seeds the latest-data engine. Backfill always
+    // rereads persisted rows after the update engine has completed.
     const inventoryResult=typeof controller.createLocalInventory==="function"
       ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",inventory:inventoryResult};
@@ -35,13 +35,16 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     }else{
       backfillResult={status:"fulfilled",value:{skipped:true,reason:"24-hour-audit-not-due"}};
     }
+    const inventoryFailures=inventoryResult.status==="rejected"?1:0;
+    const updateFailures=failureCount(update);
+    const backfillFailures=failureCount(backfillResult);
     return {
       skipped:false,
       inventory:inventoryResult,
       update,
       backfill:backfillResult,
-      failures:{inventory:inventoryResult.status==="rejected"?1:0,update:failureCount(update),backfill:failureCount(backfillResult)},
-      failed:(inventoryResult.status==="rejected"?1:0)+failureCount(update)+failureCount(backfillResult)
+      failures:{inventory:inventoryFailures,update:updateFailures,backfill:backfillFailures},
+      failed:inventoryFailures+updateFailures+backfillFailures
     };
   }
 
@@ -84,8 +87,6 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     if(resumePromise)return resumePromise;
     suspended=false;
     const current=(async()=>{
-      // Wait for any pre-suspend cycle to settle before starting the single
-      // resume cycle. This prevents refreshAll and backfill from overlapping.
       while(cyclePromise){
         const active=cyclePromise;
         try{await active}catch(_){}
