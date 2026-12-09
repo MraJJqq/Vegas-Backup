@@ -1,29 +1,37 @@
 (function(){
 "use strict";
 /* ============ 可调参数 ============ */
-var SPEED=Math.PI/60; // 恢复 V9 原巡航速度（弧度/秒）
-var OPACITY=.85;   // 整体透明度 0~1（逐卡设置，不会让整体重新合成）
-var SHOW=3.6;      // 原始固定可见范围（以卡片间距为单位）
-var CURVE=.28;     // 两侧卡片上翘幅度（占高度比例）
-var FRICTION=1.8;  // 松手后回到巡航速度的快慢（越大停得越快）
-var FLING_MAX=5;   // 惯性最大速度（弧度/秒）
-var SLOP=4;        // 手指移动超过多少像素才算拖动（小于此值视为点按）
+var SPEED=Math.PI/60; // 巡航速度（弧度/秒）
+var OPACITY=.85;
+var SHOW=3.6;
+var CURVE=.28;
+var FRICTION=1.8;
+var FLING_MAX=5;
+var SLOP=4;
+var CRUISE_MS=30;   // 巡航时最小帧间隔（≈30fps），拖动/惯性时自动 60fps
+var FLUSH_MS=250;   // 行情文字最多每 250ms 写一次 DOM
 /* ================================= */
 
-/* ---- 数据：[代码, 初始价]；行情统一使用批量 updateQuotes 接口 ---- */
-var CATALOG=window.V9_INSTRUMENT_CATALOG;if(!Array.isArray(CATALOG)||CATALOG.length!==22)throw new Error("V9 instrument catalog unavailable");
+var CATALOG=window.V9_INSTRUMENT_CATALOG;
+if(!Array.isArray(CATALOG)||CATALOG.length!==22)throw new Error("V9 instrument catalog unavailable");
+
+/* 性能 CSS：独立图层 + 隔离布局（不用 paint 包含，避免裁掉发光/阴影） */
+var perfCss=document.createElement("style");
+perfCss.textContent=".c{will-change:transform,opacity;backface-visibility:hidden;-webkit-backface-visibility:hidden;contain:layout style}";
+document.head.appendChild(perfCss);
+
 var SYMS=CATALOG.map(function(item){return [item.symbol,0]});
 var N=SYMS.length,W=172,H=100,TAU=Math.PI*2,step=TAU/N,A=SHOW*step;
 
-/* ---- 状态：全部用定长数组，运行中零分配 ---- */
 var ring=document.getElementById("ring"),vp=document.getElementById("vp");
-var els=[],pe=[],ce=[],lastTransform=new Array(N).fill(null);
+var els=[],pe=[],ce=[],lastX=new Float64Array(N),lastY=new Float64Array(N),lastScale=new Float64Array(N),slotAngle=new Float64Array(N),slotSin=new Float64Array(N),slotCos=new Float64Array(N);
+lastX.fill(NaN);lastY.fill(NaN);lastScale.fill(NaN);
+for(var si=0;si<N;si++){slotAngle[si]=si*step;slotSin[si]=Math.sin(slotAngle[si]);slotCos[si]=Math.cos(slotAngle[si]);}
 var price=new Float64Array(N),open=new Float64Array(N),op=new Float64Array(N);
 var dirty=new Uint8Array(N),hid=new Uint8Array(N).fill(1),dn=new Int8Array(N).fill(-1);
 var lastPriceText=new Array(N).fill(null),lastChangeText=new Array(N).fill(null);
 var order=new Uint8Array(N);for(var oi=0;oi<N;oi++)order[oi]=oi;
 
-/* ---- 构建卡片（只做一次）：所有卡片常驻图层，进出视野只改透明度，不再创建/销毁 ---- */
 var tpl=document.createElement("div");
 tpl.className="c";
 tpl.innerHTML='<div class="fg"><div class="row"><div class="sym"><img class="ico" alt=""><span class="nm"></span></div></div><div class="quote"><div class="price"></div><div class="chg"></div></div></div>';
@@ -33,16 +41,17 @@ for(var i=0;i<N;i++){
   var e=tpl.cloneNode(true),name=SYMS[i][0],ic=e.querySelector(".ico");
   e.dataset.symbol=name;
   var asset=CATALOG[i],logo=asset.logo;
-  if(logo){ic.dataset.src="./assets/logos/"+asset.logoGroup+"/"+logo+".svg";ic.alt=name;ic.loading="lazy";ic.decoding="async";}
+  /* Logo 启动时一次性预载，避免滚入时解码卡一下 */
+  if(logo){ic.alt=name;ic.decoding="async";ic.src="./assets/logos/"+asset.logoGroup+"/"+logo+".svg";}
   else{ic.remove();}
   e.querySelector(".nm").textContent=name+"USDT";
+  e.style.visibility="hidden";
   els.push(e);pe.push(e.querySelector(".price"));ce.push(e.querySelector(".chg"));
   price[i]=0;open[i]=0;dirty[i]=1;
   frag.appendChild(e);
 }
 vp.appendChild(frag);
 
-/* ---- 文本刷新：只写变化的卡片，不可见的卡片等入场时再写 ---- */
 function fmt(v){
   var d=v>=1000?1:v>=10?2:v>=1?3:v>=.01?4:8,s=v.toFixed(d);
   if(v>=1000){var p=s.split(".");s=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,",")+"."+p[1]}
@@ -59,55 +68,62 @@ function flush(i){
   var d=up?0:1;
   if(d!==dn[i]){dn[i]=d;els[i].classList.toggle("dn",d===1)}
 }
+
 for(var j=0;j<N;j++)flush(j);
 
-/* ---- 布局（尺寸变化时才算） ---- */
+/* 只刷新当前可见且有新数据的卡片（隐藏的卡片滚入时再刷） */
+var needFlush=false,lastFlush=0;
+function flushVisible(){for(var k=0;k<N;k++){if(!hid[k]&&dirty[k])flush(k)}}
+
 var Wd=0,Hd=0,bs=1,Rx=1,Ry=0,x0=0,y0=0;
 function layout(force){
   var nextWidth=vp.clientWidth,nextHeight=vp.clientHeight;
   if(!force&&nextWidth===Wd&&nextHeight===Hd)return;
   Wd=nextWidth;Hd=nextHeight;
   A=SHOW*step;
-  /* 恢复原始圆环布局计算；沿用 V9 卡片尺寸 172×100。 */
   var cw=Math.min(Wd/7.6,Hd*1.6);
   bs=cw/W;
   Rx=cw*1.08/step;
   Ry=CURVE*Hd/(1-Math.cos(A));
   x0=Wd/2-W/2;
   y0=Hd*.96-cw*H/W/2-H/2;
-  render(true);
+  render();
 }
 
-/* ---- 渲染：每帧只写 transform / 透明度；样式类在运动中不再切换 ---- */
 var pos=0;
-function loadLogo(i){var img=els[i].querySelector(".ico");if(img&&!img.getAttribute("src")&&img.dataset.src)img.src=img.dataset.src;}
-function render(calm){
+function render(){
+  var sinPos=Math.sin(pos),cosPos=Math.cos(pos);
   for(var slot=0;slot<N;slot++){
     var i=order[slot];
-    var f=pos+slot*step;f-=TAU*Math.round(f/TAU);
+    var f=pos+slotAngle[slot];f-=TAU*Math.round(f/TAU);
     var a=f<0?-f:f,e=els[i];
-    if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.classList.remove("is-visible");e.style.pointerEvents="none"}continue}   // 背面：透明且不再更新
-    if(hid[i]){hid[i]=0;e.classList.add("is-visible");e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
-    else if(calm&&dirty[i])flush(i);
-    var c=Math.cos(f);
-    var transform="translate3d("+(x0+Math.sin(f)*Rx).toFixed(1)+"px,"+(y0-(1-c)*Ry).toFixed(1)+"px,0) scale("+(bs*(.62+.38*c)).toFixed(3)+")";
-    if(transform!==lastTransform[i]){e.style.transform=transform;lastTransform[i]=transform}
+    if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.style.visibility="hidden";e.style.pointerEvents="none"}continue}
+    if(hid[i]){hid[i]=0;e.style.visibility="visible";e.style.pointerEvents="auto";if(dirty[i])flush(i)}
+    var sinF=sinPos*slotCos[slot]+cosPos*slotSin[slot];
+    var c=cosPos*slotCos[slot]-sinPos*slotSin[slot];
+    var tx=Math.round((x0+sinF*Rx)*10)/10,ty=Math.round((y0-(1-c)*Ry)*10)/10,sc=Math.round(bs*(.62+.38*c)*1000)/1000;
+    if(tx!==lastX[i]||ty!==lastY[i]||sc!==lastScale[i]){
+      e.style.transform="translate3d("+tx.toFixed(1)+"px,"+ty.toFixed(1)+"px,0) scale("+sc.toFixed(3)+")";
+      lastX[i]=tx;lastY[i]=ty;lastScale[i]=sc;
+    }
     var o=(1-a/A)*2.4;o=o>1?1:o;o=Math.round(o*OPACITY*40)/40;
     if(o!==op[i]){op[i]=o;e.style.opacity=o}
   }
 }
 
-/* ---- 主循环：有事才跑，跟随设备刷新率，静止时完全停止 ---- */
+/* 主循环 */
 var vel=0,dir=1,vis=true,raf=0,last=0,drag=false;
-var paused=SPEED===0||matchMedia("(prefers-reduced-motion: reduce)").matches;
+var paused=true;
 var pid=-1,lx=0,cx=0,sx=0,lastTap=0,tapSymbol=null,lastTouchEnd=0;
-var st=new Float64Array(8),sp=new Float64Array(8),sn=0;   // 拖动采样环形缓冲（松手惯性用）
+var st=new Float64Array(8),sp=new Float64Array(8),sn=0;
 
 function wake(){if(!raf&&vis&&!document.hidden){last=performance.now();raf=requestAnimationFrame(tick)}}
 function stop(){if(raf){cancelAnimationFrame(raf);raf=0}}
 function tick(ts){
   raf=0;
   if(!vis||document.hidden)return;
+  /* 巡航限帧：慢速移动 30fps 肉眼无差别，帧时间更稳 */
+  if(pid===-1&&!drag&&!paused&&Math.abs(vel-dir*SPEED)<.003&&ts-last<CRUISE_MS){raf=requestAnimationFrame(tick);return}
   var dt=(ts-last)/1000;dt=dt>.05?.05:dt<0?0:dt;last=ts;
   var target=paused?0:dir*SPEED;
   if(pid!==-1&&drag){
@@ -117,13 +133,15 @@ function tick(ts){
     vel+=(target-vel)*(1-Math.exp(-dt*FRICTION));
     pos+=vel*dt;
   }
-  render(!drag&&vel<.5&&vel>-.5);                          // 快速运动时不刷新文字
-  if(drag||!paused||vel-target>.003||target-vel>.003)raf=requestAnimationFrame(tick);
+  render();
+  /* 行情文字节流：拖动时不写 DOM，且最多每 250ms 一次 */
+  if(needFlush&&!drag&&ts-lastFlush>=FLUSH_MS){lastFlush=ts;needFlush=false;flushVisible()}
+  if(drag||!paused||needFlush||vel-target>.003||target-vel>.003)raf=requestAnimationFrame(tick);
   else vel=0;
 }
 
-/* ---- 手势 / 鼠标：只控制方向和速度 ---- */
-function fling(now){                                       // 取最近 100ms 的平均速度
+/* 手势 / 鼠标 */
+function fling(now){
   var n=sn<8?sn:8,nk=(sn-1)&7;
   if(n<2||now-st[nk]>80)return 0;
   var ok=nk;
@@ -132,21 +150,22 @@ function fling(now){                                       // 取最近 100ms �
   return t>16?(sp[nk]-sp[ok])/(t/1000):0;
 }
 function setDir(){if(vel>.05)dir=1;else if(vel<-.05)dir=-1}
-/* Block iOS Safari double-tap page zoom; pointerup keeps the existing card behavior. */
+
 ring.addEventListener("touchend",function(e){if(e.changedTouches.length!==1||e.touches.length!==0)return;var now=performance.now();if(lastTouchEnd&&now-lastTouchEnd<=320){e.preventDefault();lastTouchEnd=0}else lastTouchEnd=now},{passive:false});
 ring.addEventListener("touchcancel",function(){lastTouchEnd=0},{passive:true});
 ring.addEventListener("pointerdown",function(e){
-  if(pid!==-1)return;                                      // 只跟踪第一根手指
-  if(e.pointerType==="mouse"&&e.button!==0)return;         // 鼠标只响应左键
+  if(pid!==-1)return;
+  if(e.pointerType==="mouse"&&e.button!==0)return;
   pid=e.pointerId;drag=false;sx=lx=cx=e.clientX;
-  var hit=document.elementFromPoint(e.clientX,e.clientY),card=hit&&hit.closest?hit.closest(".c"):null;
+  var t=e.target,card=t&&t.closest?t.closest(".c"):null;
   tapSymbol=card?card.dataset.symbol:null;
   ring.setPointerCapture(pid);
+  wake(); // 按下即恢复全帧率，避免首次拖动延迟
 });
 ring.addEventListener("pointermove",function(e){
   if(e.pointerId!==pid)return;
   if(!drag){
-    if(Math.abs(e.clientX-sx)<SLOP)return;                 // 轻点不打断运动
+    if(Math.abs(e.clientX-sx)<SLOP)return;
     drag=true;window.parent.postMessage({type:"VEGAS_CARD_INTERACTION",active:true},location.origin);tapSymbol=null;vel=0;sn=0;lx=cx=e.clientX;wake();return;
   }
   cx=e.clientX;
@@ -157,8 +176,8 @@ function end(e){
   if(drag){
     drag=false;window.parent.postMessage({type:"VEGAS_CARD_INTERACTION",active:false},location.origin);pos+=(cx-lx)/Rx;
     var v=fling(performance.now());vel=v>FLING_MAX?FLING_MAX:v<-FLING_MAX?-FLING_MAX:v;
-    setDir();if(paused&&(vel>.3||vel<-.3))paused=false;
-  }else if(e.type==="pointerup"){                          // 卡片点按选择；双击仍暂停 / 继续
+    setDir();
+  }else if(e.type==="pointerup"){
     var hit=document.elementFromPoint(e.clientX,e.clientY),card=hit&&hit.closest?hit.closest(".c"):null;
     if(tapSymbol&&card&&card.dataset.symbol===tapSymbol)window.parent.postMessage({type:"VEGAS_CARD_SELECT",symbol:tapSymbol},location.origin);
     var t=performance.now();
@@ -173,16 +192,12 @@ ring.addEventListener("lostpointercapture",end);
 ring.addEventListener("wheel",function(e){
   e.preventDefault();
   var d=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;
-  if(e.deltaMode===1)d*=16;else if(e.deltaMode===2)d*=Wd;  // 统一单位，触控板和滚轮手感一致
+  if(e.deltaMode===1)d*=16;else if(e.deltaMode===2)d*=Wd;
   vel-=d*.003;vel=vel>FLING_MAX?FLING_MAX:vel<-FLING_MAX?-FLING_MAX:vel;
-  setDir();paused=false;wake();
+  setDir();wake();
 },{passive:false});
 
-/* ---- 系统事件：切后台 / 滚出可视区 / 尺寸变化 ---- */
-document.addEventListener("visibilitychange",function(){if(document.hidden)stop();else wake()});
-window.addEventListener("pagehide",function(){stop();intersectionObserver?.disconnect();resizeObserver?.disconnect()});
-window.addEventListener("pageshow",function(){if(intersectionObserver)intersectionObserver.observe(ring);if(resizeObserver)resizeObserver.observe(vp);wake()});
-if("IntersectionObserver" in window){intersectionObserver=new IntersectionObserver(function(en){vis=en[0].isIntersecting;if(vis)wake()});intersectionObserver.observe(ring)}
+/* 系统事件（变量先声明，修复 intersectionObserver 被重置为 null 的 bug） */
 var lr=0,intersectionObserver=null,resizeObserver=null,orientationRaf=0;
 function relayout(){lr=0;layout();wake()}
 function refreshAfterOrientation(){
@@ -193,13 +208,16 @@ function refreshAfterOrientation(){
     });
   });
 }
+document.addEventListener("visibilitychange",function(){if(document.hidden)stop();else wake()});
+window.addEventListener("pagehide",function(){stop();if(intersectionObserver)intersectionObserver.disconnect();if(resizeObserver)resizeObserver.disconnect()});
+window.addEventListener("pageshow",function(){if(intersectionObserver)intersectionObserver.observe(ring);if(resizeObserver)resizeObserver.observe(vp);wake()});
+if("IntersectionObserver" in window){intersectionObserver=new IntersectionObserver(function(en){vis=en[0].isIntersecting;if(vis)wake()});intersectionObserver.observe(ring)}
+/* 布局只保留 ResizeObserver + 一次旋转修正，去掉重复的 resize 监听 */
 window.addEventListener("orientationchange",refreshAfterOrientation);
-window.addEventListener("resize",refreshAfterOrientation);
-if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener("change",refreshAfterOrientation);
 if("ResizeObserver" in window){resizeObserver=new ResizeObserver(function(){if(!lr)lr=requestAnimationFrame(relayout)});resizeObserver.observe(vp)}
-else addEventListener("resize",function(){if(!lr)lr=requestAnimationFrame(relayout)});
+else window.addEventListener("resize",function(){if(!lr)lr=requestAnimationFrame(relayout)});
 
-/* ---- 与父页面共用同一份随机轮播顺序 ---- */
+/* 随机轮播顺序 */
 window.setCardOrder=function(symbols){
   if(!Array.isArray(symbols)||symbols.length!==N)return false;
   var next=new Uint8Array(N),seen=new Uint8Array(N);
@@ -210,17 +228,16 @@ window.setCardOrder=function(symbols){
     next[slot]=index;seen[index]=1;
   }
   order=next;
-  render(true);
+  render();
   wake();
   return true;
 };
-/* ---- 行情接口 ---- */
-/* 批量（推荐，每秒一次）：updateQuotes([[序号,最新价,开盘价?],...]) */
+
+/* 行情接口：只写缓存，文字由主循环节流刷新 */
 window.updateQuotes=function(l){
-  for(var k=0;k<l.length;k++){var q=l[k],i=q[0];if(i>=0&&i<N&&Number.isFinite(q[1])&&q[1]>0){price[i]=q[1];if(Number.isFinite(q[2])&&q[2]>0)open[i]=q[2];dirty[i]=1}}
+  for(var k=0;k<l.length;k++){var q=l[k],i=q[0];if(i>=0&&i<N&&Number.isFinite(q[1])&&q[1]>0){price[i]=q[1];if(Number.isFinite(q[2])&&q[2]>0)open[i]=q[2];dirty[i]=1;needFlush=true}}
   wake();
 };
-
 
 layout();wake();
 })();
