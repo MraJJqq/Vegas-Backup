@@ -556,17 +556,19 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const finish=()=>{
     if(++ready!==3)return;
     const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
-    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,true);
-    const persistedRows=integrity.rows,volatile=memoryCache.get(key);
+    // Normalize only what is required to paint the cached series. Deep integrity
+    // inspection and repair run asynchronously after this read returns.
+    const persistedRows=merge(normalize(rawRows.map(({id,series,...row})=>row),tf),normalize(legacyRows,tf)),volatile=memoryCache.get(key);
     const savedMeta={...baseMeta,id:key,schemaVersion:3,cacheMode:"indexeddb"};
-    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues,cacheMaintenancePending:!!legacy||integrity.invalidRows>0||integrity.rowKeyMismatches>0||integrity.missingMetadata||integrity.countMismatch||integrity.boundsMismatch||meta?.cacheIntegrityStatus==="pending"||(!meta?.cacheIntegrityStatus&&meta?.structureVerified!==true&&rawRows.length>0)};
+    const metadataMismatch=rawRows.length>0&&(!meta||meta.candleCount!==persistedRows.length||meta.oldestTimestamp!==(persistedRows[0]?.t??null)||meta.newestTimestamp!==(persistedRows.at(-1)?.t??null));
+    const cacheMaintenancePending=!!legacy||rawRows.length!==persistedRows.length||metadataMismatch||meta?.cacheIntegrityStatus==="pending"||(!meta?.cacheIntegrityStatus&&meta?.structureVerified!==true&&rawRows.length>0);
+    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:false,integrityIssues:[],cacheMaintenancePending};
    };
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};
    rowsReq.onsuccess=()=>{rawRows=rowsReq.result||[];finish()};
    metaReq.onsuccess=()=>{meta=metaReq.result||null;finish()};
    legacyReq.onerror=rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};
    tx.oncomplete=()=>{
-    if(result?.integrityMismatch)onState({status:"cache-integrity-mismatch",key,issues:result.integrityIssues,repairRequired:true,source:"indexeddb-read"});
     resolve(result||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending",cacheMode:"indexeddb"});
     if(result?.cacheMaintenancePending)scheduleCacheMaintenance(key);
    };
@@ -583,7 +585,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   cacheMaintenancePending.add(key);
   setTimeout(()=>{void withKlineSeriesLock(key,async()=>{
    const db=await getDB();if(!db)return false;
-   let maintenanceIntegrityMismatch=false;
+   let maintenanceIntegrityMismatch=false,maintenanceIntegrityIssues=[];
    await new Promise((resolve,reject)=>{
     let tx;try{tx=db.transaction([LEGACY_STORE,STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
     const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE);
@@ -594,7 +596,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(++ready!==3||finished)return;
      const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
      const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,true);
-     maintenanceIntegrityMismatch=integrity.mismatch;
+     maintenanceIntegrityMismatch=integrity.mismatch;maintenanceIntegrityIssues=integrity.issues;
      let pending=0,applied=false;
      const save=()=>{
       if(pending||applied||finished)return;
@@ -628,6 +630,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     tx.onerror=tx.onabort=()=>fail(tx.error||new Error("Background cache maintenance transaction failed"));
    });
    onState({status:"cache-maintenance-completed",key,integrityMismatch:maintenanceIntegrityMismatch});
+   if(maintenanceIntegrityMismatch)onState({status:"cache-integrity-mismatch",key,issues:maintenanceIntegrityIssues,repairRequired:true,source:"background-cache-maintenance"});
    return true;
   }).catch(error=>onState({status:"cache-maintenance-failed",key,error:String(error?.message||error)})).finally(()=>cacheMaintenancePending.delete(key))},0);
  }
