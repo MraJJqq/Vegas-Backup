@@ -115,10 +115,12 @@ if "buildPatrolPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=
     fail("full-universe latest-series planning is missing")
 if "instruments:GATE_INSTRUMENTS" not in runtime:
     fail("K-line maintenance must receive the authoritative V9 instrument universe")
-if "latest-patrol-started" not in controller or "latest-patrol-finished" not in controller:
-    fail("all-series latest-update lifecycle reporting is missing")
-if "Math.min(2,plan.length)" not in controller:
-    fail("all-series latest refresh must use bounded concurrency")
+if any(token in controller for token in ("createLocalInventory", "refreshAll", "latest-patrol", "latestPatrolOffset")):
+    fail("a competing all-series latest REST patrol remains in the K-line controller")
+if "async function ingestRealtime(nextContract,tf,rawRows)" not in controller:
+    fail("Gate realtime subscription ingestion entry is missing")
+if "withKlineSeriesLock" not in controller or "withKlineSeriesLock" not in (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8"):
+    fail("realtime and historical backfill must share the same per-series write coordinator")
 
 if (ROOT / "kline/latest-patrol-scheduler.js").exists() or (ROOT / "tests/latest-patrol-scheduler.test.mjs").exists():
     fail("retired latest-candle patrol module or test remains")
@@ -215,8 +217,8 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v9-cache-first-native-d-20261210-1"
-APP_UPDATE_VERSION = "v9-20261210-02"
+CONTROLLER_SYNC_VERSION = "v9-unified-pipeline-20261210-1"
+APP_UPDATE_VERSION = "v9-20261210-03"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
@@ -231,6 +233,10 @@ if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_tex
     fail("home-screen update coordinator entry version is missing")
 if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_file():
     fail("home-screen update worker or release marker is missing")
+if (f'const BUILD_RELEASE = "{APP_UPDATE_VERSION}"' not in (ROOT / "app-update.js").read_text(encoding="utf-8") or
+        f'const RELEASE = "{APP_UPDATE_VERSION}"' not in (ROOT / "service-worker.js").read_text(encoding="utf-8") or
+        f'"version": "{APP_UPDATE_VERSION}"' not in (ROOT / "version.json").read_text(encoding="utf-8")):
+    fail("Home Screen updater, service worker and release marker must use the same release version")
 if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("V9 runtime entry cache version is not refreshed for the current release")
 if f'cards/rolling-cards.js?v={CARDS_PAUSED_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
@@ -284,7 +290,7 @@ scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8
 if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
-    fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
+    fail("backfill must only fill missing latest coverage and preserve concurrent fresher cache writes")
 if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
 series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
