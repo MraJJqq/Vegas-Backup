@@ -260,7 +260,8 @@ if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_sourc
 websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(encoding="utf-8")
 if '["1d","D"]' not in websocket_source or "websocket-hourly-daily-aggregation" in controller:
     fail("native D must subscribe to Gate 1d and must never be synthesized from 1H updates")
-if "await Promise.all([read(key),getDB()])" not in controller:
+selection_source = controller[controller.find("async function select(nextSymbol,nextContract,tf=timeframe){"):]
+if "const cached=await read(key)" not in selection_source or selection_source.find("const cached=await read(key)") > selection_source.find("render([],token,tf,null,false,false)"):
     fail("K-line selection must read the selected durable cache before clearing the previous display")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
