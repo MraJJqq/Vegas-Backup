@@ -268,13 +268,13 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("WebSocket reconnect performs throttled REST reconciliation only after the first ready connection", async () => {
+test("WebSocket reconnect delegates gap recovery to the backfill queue only after the first ready connection", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
   assert.match(manager,/if\(reconnected\)onResync\(\{reconnected:true\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(reconnected&&!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(\)\}/);
+  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(reconnected&&!destroyed&&!isRuntimeHidden\(\)\)void maintenance\?\.run\("websocket-reconnect"\)\}/);
   assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
@@ -372,12 +372,12 @@ test("bottom signal display system and its orphaned modules are fully removed", 
 });
 
 
-test("V9 startup checks the local cache once and symbol rotation never owns the backfill lifecycle", async () => {
+test("V9 startup starts subscriptions and backfill without an all-series latest-data patrol", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
   assert.match(startup, /runKlineMaintenance\(\)/);
-  assert.doesNotMatch(startup, /controller\.refreshAll\(null,\{force:true\}\)/, "startup all-series REST refresh is owned by the maintenance coordinator, not duplicated by runtime");
+  assert.doesNotMatch(startup, /controller\.refreshAll|createLocalInventory/, "startup must not launch a separate latest-data patrol");
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
@@ -456,7 +456,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-02/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-03/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
@@ -476,26 +476,22 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
 });
 
 
-test("all-series subscriptions replace the recurring latest REST patrol", async () => {
+test("all-series realtime subscriptions and historical backfill are the only K-line maintenance engines", async () => {
   const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v9-backfill-system.js");
   const runtime=await source("modules/v9-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
-  assert.match(controller,/async function refreshAll\(inventory=null,options=\{\}\)/);
-  assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "controller no longer contains a legacy full-history queue");
+  assert.doesNotMatch(controller,/createLocalInventory|refreshAll|latest-patrol|latestPatrolOffset/,
+    "the controller must not retain a second all-series latest-data patrol");
+  assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/,
+    "the controller must not contain a second historical queue");
   assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
-  assert.match(controller,/buildPatrolPlan\(instruments,symbol,timeframe\)/);
-  assert.match(controller,/options\.force!==true/);
-  assert.match(controller,/Math\.min\(2,plan\.length\)/);
-  assert.match(controller,/latest-patrol-finished/);
-  assert.match(controller,/latestPatrolOffset/);
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
-  assert.doesNotMatch(controller,/aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
-  assert.doesNotMatch(controller,/aggregateDailyLive\(dailyHourly\)/);
-  assert.doesNotMatch(controller,/daily-live-seed/);
+  assert.match(controller,/if\(tf==="D"\)[\s\S]*?updateLatest\(nextContract,"D",token,false\)/);
+  assert.match(controller,/aggregate2HLive|twoHourHourly/);
   assert.match(manager,/buildGateSubscriptionPlan/);
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
-  assert.doesNotMatch(runtime,/createLatestPatrolScheduler/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
+  assert.match(runtime,/maintenance\?\.run\("websocket-reconnect"\)/);
   assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
   assert.doesNotMatch(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(controller,/async function queueEmaRepair\(key,error\)/);
@@ -503,8 +499,10 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(controller,/emaRepair\|/);
   assert.match(controller,/values:verified/);
   const maintenance=await source("kline/maintenance-coordinator.js");
-  assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
+  assert.doesNotMatch(maintenance,/controller\.refreshAll|createLocalInventory/,
+    "maintenance coordination must not launch an independent latest-data patrol");
   assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\|\|undefined\)/);
+  assert.match(maintenance,/reason==="websocket-reconnect"/);
   assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
