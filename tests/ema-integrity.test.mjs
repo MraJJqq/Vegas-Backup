@@ -55,8 +55,11 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
   assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
-  assert.match(source, /const activeSeries=isActive\(c,tf\)&&current\(token\),db=activeSeries\?await getDB\(\):null,verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
-  assert.match(source, /if\(emaResult\.status==="failed"\)\{[\s\S]*?fallback\.cacheMode!=="memory"/, "latest repair must preserve the volatile-cache fallback when IndexedDB is unavailable");
+  const daily=source.match(/async function refreshNativeDaily\(nextContract\)\{[\s\S]*?\n\s*async function ingestRealtime/);
+  assert.ok(daily,"only the native D subscription trigger may issue the daily REST read");
+  assert.match(daily[0], /const emaResult=await updateEmaCache\(key,rows\)/);
+  assert.match(daily[0], /if\(emaResult\.updated&&!emaValues\)\{const db=await getDB\(\);emaValues=db\?await readEmaSeries\(key,rows,db\):null\}/);
+  assert.doesNotMatch(source, /async function updateLatest\s*\(|async function repairGaps\s*\(/);
 });
 
 test("routine EMA subscription updates avoid full-series reads; rebuilds verify once", async () => {
@@ -151,7 +154,7 @@ test("backfill defers EMA while the exchange-history boundary is unconfirmed", a
 
 test("renderer preserves the current EMA overlay when an update has no verified EMA payload", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const render = source.match(/function render\(rows,[\s\S]*?\n\s*async function repairGaps/);
+  const render = source.match(/function render\(rows,[\s\S]*?\n\s*async function refreshNativeDaily/);
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
