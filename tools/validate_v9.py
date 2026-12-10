@@ -159,30 +159,38 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,merged,cached.historyBoundaryReached===true,"latest-data-updated-independent")')
-gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
-persisted_read = controller.find("const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);")
-latest_ema = controller.find("updateEmaCache(key,persistedRows)")
-ema_verify = controller.find("verifyLatestEma(key,persistedRows,db)")
-if min(latest_write, gap_repair, persisted_read, latest_ema, ema_verify) < 0 or not (latest_write < gap_repair < persisted_read < latest_ema < ema_verify):
-    fail("foreground EMA persistence must follow latest gap repair and persisted-cache verification")
-if 'fallback.cacheMode!=="memory"' not in controller or 'status:"latest-gap-repaired",cacheMode:"memory"' not in controller:
-    fail("latest K-line must retain the volatile-cache fallback when IndexedDB is unavailable")
+flush_start = controller.find("async function flushPendingWrites()")
+flush_end = controller.find("async function request(url,tf", flush_start)
+flush = controller[flush_start:flush_end]
+realtime_write = flush.find("await write(key,p.rows")
+persisted_read = flush.find("const snapshot=await read(key),emaResult=await updateEmaCache(key,snapshot.candles)")
+ema_verify = flush.find("readEmaSeries(key,snapshot.candles,db)")
+if min(flush_start, flush_end, realtime_write, persisted_read, ema_verify) < 0 or not (realtime_write < persisted_read < ema_verify):
+    fail("realtime K-line writes must persist first, then update and verify EMA from the persisted cache")
+daily_refresh = controller.find("async function refreshNativeDaily(nextContract)")
+daily_fetch = controller.find("async function fetchNativeDaily(c)")
+if min(daily_refresh, daily_fetch) < 0 or "&timezone=utc8" not in controller[daily_fetch:daily_refresh]:
+    fail("native daily REST refresh must be isolated to the D WebSocket trigger and use UTC+8")
+if "async function updateLatest(" in controller or "async function repairGaps(" in controller:
+    fail("a competing controller-side latest REST or gap-repair engine remains")
+if 'putMemory(key,volatile||{},rows,done,status,error)' not in controller or "memoryCacheIncomplete.add(key)" not in controller or 'mode:"memory-fallback"' not in controller:
+    fail("K-line must retain the full volatile-cache fallback when IndexedDB is unavailable")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
 if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill" in runtime or
         "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
-        "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
+        'function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run("open")}' not in runtime or
         "void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance()" not in runtime or
         "void maintenance.resume()" not in runtime or
+        'maintenance?.run("websocket-reconnect")' not in runtime or
         "refreshCardQuotes();runKlineMaintenance()" in runtime):
-    fail("runtime must coordinate startup/resume latest updates and independent full-history backfill without a five-minute K-line patrol")
+    fail("runtime must coordinate startup, resume and reconnect inventory through the independent backfill engine without a periodic K-line patrol")
 if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
     fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
-if "PAGE=2000" not in controller:
+if "PAGE=2000" not in backfill_source:
     fail("Gate history retrieval must use bounded pages and continue historical pagination")
 if "hasLatestCoverage" not in controller or "latest-verified" not in controller:
     fail("latest candle integrity verification is missing")
@@ -217,8 +225,8 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v9-unified-pipeline-20261210-1"
-APP_UPDATE_VERSION = "v9-20261210-03"
+CONTROLLER_SYNC_VERSION = "v9-subscription-backfill-only-20261210-3"
+APP_UPDATE_VERSION = "v9-20261210-08"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
@@ -267,7 +275,7 @@ controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8
 backfill = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
     fail("historical 2H buckets must require both aligned 1H candles")
-if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in controller:
+if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in backfill:
     fail("2H historical gap repair must use paired, aligned hourly request windows")
 kline_tests = (ROOT / "tests/kline-controller.test.mjs").read_text(encoding="utf-8")
 if '2H historical gap windows include the second 1H candle' not in kline_tests:
@@ -296,10 +304,10 @@ if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in control
 series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
 if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
     fail("K-line series mutations must use the current cross-tab lease coordinator with same-tab fallback when cross-tab storage is unavailable")
-if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
-    fail("failed repair tasks are not persisted in IndexedDB")
-if "scheduleLatestRepairRetry" not in controller or "latestRepairTimer" not in controller:
-    fail("latest-tail repair tasks do not retry automatically while the page remains active")
+if 'TASKS="tasks"' not in backfill or "function writeTask(db,task)" not in backfill or 'status:"failed"' not in backfill or "nextRetryAt" not in backfill:
+    fail("failed historical gap tasks must persist in the independent backfill IndexedDB")
+if "scheduleRetry" not in backfill or "retryTimer" not in backfill or "latestCoveragePresent" not in backfill:
+    fail("failed historical and stale latest-tail tasks must retry through the backfill queue")
 
 # The shared timeframe system is fixed to five periods, including 2H aggregation.
 timeframe = (ROOT / "modules/timeframe-switch/index.html").read_text(encoding="utf-8")
@@ -322,7 +330,7 @@ if "function cancelInteractionPointers()" not in drawing or 'orientationchange",
     fail("drawing pointer lifecycle is not cancelled on viewport rotation")
 if "z-index:2500!important" not in full_screen_source or ".pd-btn{--b:clamp(44px," not in full_screen_source:
     fail("drawing toolbar layer or original button geometry is missing")
-if 'function aggregate2H' not in controller or 'INTERVALS=Object.freeze({"1H":"1h","2H":"1h"' not in controller:
+if "function aggregate2H" not in controller or "aggregateComplete2H" not in backfill or 'const INTERVAL=Object.freeze({"1H":"1h","2H":"1h"' not in backfill:
     fail("2H aggregation from Gate 1H candles is missing")
 
 # Card quote/order APIs are intentionally single-path; reject removed compatibility shims.
