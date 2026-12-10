@@ -55,15 +55,20 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
   assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
-  assert.match(source, /const db=await getDB\(\),verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
+  assert.match(source, /const activeSeries=isActive\(c,tf\)&&current\(token\),db=activeSeries\?await getDB\(\):null,verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
   assert.match(source, /if\(emaResult\.status==="failed"\)\{[\s\S]*?fallback\.cacheMode!=="memory"/, "latest repair must preserve the volatile-cache fallback when IndexedDB is unavailable");
 });
 
-test("incremental EMA corruption triggers a full-series rebuild before success", async () => {
+test("routine EMA subscription updates avoid full-series reads; rebuilds verify once", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.match(source, /let verified=await readEmaSeries\(key,sourceRows,db\)/);
-  assert.match(source, /if\(!verified&&!full\)\{[\s\S]*?result=await ensureEmaSeries\(key,sourceRows,db,snapshot\)/);
-  assert.match(source, /if\(!verified\)throw new Error\(\"EMA full-series independent verification failed\"\)/);
+  const update = source.match(/async function updateEmaCache\(key,rows,full=false\)\{[\s\S]*?\n\s*async function persistEmaRepairTask/);
+  assert.ok(update, "EMA cache update path must exist");
+  assert.match(update[0], /const verified=full\?await readEmaSeries\(key,sourceRows,db\):null/);
+  assert.doesNotMatch(update[0], /if\(!verified&&!full\)/,
+    "routine subscription updates must not scan and verify every historical EMA row");
+  assert.match(update[0], /if\(full&&!verified\)throw new Error\("EMA full-series rebuild verification failed"\)/);
+  assert.match(source, /if\(!validRecord\)\{full\(\);return\}/,
+    "an invalid incremental predecessor must fall back to a complete rebuild");
 });
 
 test("diagnostics validate EMA record identity, closed-source signature and latest snapshot", async () => {
