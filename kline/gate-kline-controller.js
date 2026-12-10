@@ -1051,48 +1051,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;return updateLatest(contract,timeframe,selection,true)}
- async function createLocalInventory(){
-  const plan=buildPatrolPlan(instruments,symbol,timeframe),inventory=new Map();
-  for(let offset=0;offset<plan.length;offset+=8){
-   if(!canWork())throw new Error("Local K-line inventory interrupted");
-   const batch=plan.slice(offset,offset+8),snapshots=await Promise.all(batch.map(task=>read(task.key)));
-   for(let i=0;i<batch.length;i++)inventory.set(batch[i].key,snapshots[i]);
-  }
-  onState({status:"local-cache-inventory-ready",total:plan.length,readSeries:inventory.size,deviceLocal:true});
-  return inventory;
- }
- let allSeriesRefreshPromise=null,refreshAllRequested=false,latestPatrolOffset=0;
- async function refreshAll(inventory=null,options={}){
-  if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
-  if(allSeriesRefreshPromise){refreshAllRequested=true;return allSeriesRefreshPromise;}
-  const basePlan=buildPatrolPlan(instruments,symbol,timeframe),offset=basePlan.length?latestPatrolOffset%basePlan.length:0;
-  const plan=basePlan.slice(offset).concat(basePlan.slice(0,offset));
-  const job=(async()=>{
-   let cursor=0,processed=0,updated=0,failed=0;const finishedIndexes=new Set();
-   onState({status:"latest-patrol-started",total:plan.length,concurrency:2});
-   const worker=async()=>{
-    while(cursor<plan.length&&canWork()&&!stopped){
-     const taskIndex=cursor++,task=plan[taskIndex];
-     let ok=false;
-     try{
-      ok=options.force!==true&&Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true,inventory?.get(task.key)||null);
-     }catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
-     if(ok)updated++;else failed++;
-     if(canWork()){processed++;finishedIndexes.add(taskIndex)}
-     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:processed,total:plan.length,updated,failed});
-    }
-   };
-   await Promise.all(Array.from({length:Math.min(2,plan.length)},worker));
-   let completedPrefix=0;while(finishedIndexes.has(completedPrefix))completedPrefix++;
-   latestPatrolOffset=(offset+completedPrefix)%Math.max(1,basePlan.length);
-   const result={total:plan.length,updated,failed,interrupted:completedPrefix<plan.length||!canWork()};
-   onState({status:"latest-patrol-finished",...result});
-   return result;
-  })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null;if(refreshAllRequested&&canWork()&&!stopped){refreshAllRequested=false;queueMicrotask(()=>{if(canWork()&&!stopped)void refreshAll()})}});
-  allSeriesRefreshPromise=job;
-  return job;
- }
- function suspend(){paused=true;refreshAllRequested=false;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(latestRepairTimer){clearTimeout(latestRepairTimer);latestRepairTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");void flushPendingWrites()}
+ function suspend(){paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(latestRepairTimer){clearTimeout(latestRepairTimer);latestRepairTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;
@@ -1239,5 +1198,5 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,refresh,createLocalInventory,refreshAll,ingestRealtime,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
+ return Object.freeze({select,refresh,ingestRealtime,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
 }
