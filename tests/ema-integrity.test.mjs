@@ -148,23 +148,22 @@ test("backfill defers EMA while the exchange-history boundary is unconfirmed", a
   assert.match(source, /historyBoundaryReached:true[\s\S]*?historyComplete:true[\s\S]*?verifySeries\(task\)/);
 });
 
-test("renderer preserves the current EMA overlay when an update has no verified EMA payload", async () => {
+test("renderer never carries stale EMA into an unpaired K-line snapshot", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const render = source.match(/function render\(rows,[\s\S]*?\n\s*async function refreshNativeDaily/);
   assert.ok(render, "controller renderer must exist");
-  assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
-    "routine renders must not clear an existing EMA overlay");
-  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/,
-    "K-line and EMA cache results paint independently when each is ready");
-  assert.match(render[0], /displayedEmaKey===seriesKey/,
-    "last-known-good EMA may only be reused for the same symbol/timeframe identity");
-  assert.match(render[0], /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/,
-    "a different series must not inherit the previous series EMA overlay");
-  assert.doesNotMatch(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
+  assert.match(render[0], /setVegasEmaCandles\?\.\(\[\],\{\s*\},false\);w\.setCandles/,
+    "unpaired K-line rows must clear the previous EMA overlay before painting");
+  assert.doesNotMatch(render[0], /preserveExisting|displayedEmaKey/,
+    "the controller must not reuse EMA values from an earlier candle snapshot");
   assert.match(source, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/,
-    "EMA cache retrieval starts independently of the selected K-line cache read");
-  assert.match(source, /setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/,
-    "the target series paints its own cached EMA without waiting for the K-line renderer");
+    "EMA cache retrieval must start in parallel with the K-line cache read");
+  assert.match(source, /const \[cached,cachedEmaPayload\]=await Promise\.all\(\[read\(key\),cachedEmaPromise\]\)/,
+    "both cache reads must complete before the first selected-series render");
+  assert.match(source, /const displayEma=cachedEmaPayload&&sameEmaSourceRows\(candles,cachedEmaPayload\.rows,tf\)\?cachedEmaPayload\.values:null/,
+    "EMA is displayed only when its source rows match the selected K-line rows");
+  assert.doesNotMatch(source, /cachedEmaPromise\.then\(payload=>[\s\S]*?setVegasEmaCandles/,
+    "EMA cache completion must not paint independently ahead of its matching K-line series");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
 
