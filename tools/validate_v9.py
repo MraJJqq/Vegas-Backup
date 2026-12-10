@@ -120,6 +120,9 @@ if "latest-patrol-started" not in controller or "latest-patrol-finished" not in 
 if "Math.min(2,plan.length)" not in controller:
     fail("all-series latest refresh must use bounded concurrency")
 
+if (ROOT / "kline/latest-patrol-scheduler.js").exists() or (ROOT / "tests/latest-patrol-scheduler.test.mjs").exists():
+    fail("retired latest-candle patrol module or test remains")
+
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
 if (ROOT / "modules/timeframe-switch/host.css").exists():
     fail("obsolete timeframe host stylesheet remains; global full-screen CSS owns its geometry")
@@ -273,7 +276,7 @@ if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in control
     fail("Gate volume must be retained and aggregated into 2H candles")
 if "ohlcvMismatches" not in controller or "sameOHLCV(found,row)" not in backfill or "volumeVerification:hourly.length===0||checked===0?" not in controller:
     fail("2H source verification must compare persisted OHLCV and reject empty source checks")
-if "history-page-saved" not in backfill or "const queue=plan.map" not in backfill or "queue.push(task)" not in backfill or "async function worker(){while(canWork())" not in backfill:
+if "history-page-saved" not in backfill or "const queue=selectedPlan.map" not in backfill or "queue.push(task)" not in backfill or "async function worker(){while(canWork())" not in backfill:
     fail("independent historical pagination must requeue unfinished series fairly")
 if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows,task.timeframe)" not in controller or "closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1" not in controller:
     fail("persisted EMA values must be independently recalculated before verification")
