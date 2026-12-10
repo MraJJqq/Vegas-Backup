@@ -5,14 +5,14 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   let lifecycleEpoch=0,initialBackfillStarted=false;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
-  const priority=reason=>reason==="integrity-mismatch"?3:reason==="websocket-reconnect"?2:1;
+  const priority=reason=>reason==="integrity-mismatch"?3:(reason==="websocket-reconnect"||reason==="manual-refresh")?2:1;
 
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch,targetKey=null) {
     if(resuming) await controller.resume();
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
 
     const backfillDue=resuming||reason==="integrity-mismatch"||
-      reason==="websocket-reconnect"||!initialBackfillStarted;
+      reason==="websocket-reconnect"||reason==="manual-refresh"||!initialBackfillStarted;
     if(!backfillDue)return {skipped:true,reason:"no-backfill-trigger"};
 
     initialBackfillStarted=true;
