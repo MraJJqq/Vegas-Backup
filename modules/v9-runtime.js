@@ -3,9 +3,9 @@ import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-ema-stale-while-revalidate-20261210-1";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-cache-first-native-d-20261210-1";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-unified-pipeline-20261210-1";
 import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-native-d-20261210-1";
-import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261210-1";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-subscription-backfill-only-20261210-1";
 import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v9-gate-ws-native-d-20261210-1";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261207-01";
 
@@ -84,7 +84,7 @@ let backfill=null,maintenance=null,subscriptionManager=null;
 const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="ema-cache-write-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestFullScan("integrity-mismatch",s.key));}});
 backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s);}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
-subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:({reconnected}={})=>{if(reconnected&&!destroyed&&!isRuntimeHidden())void controller.refreshAll()},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V9 subscription]",s)}});
+subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:({reconnected}={})=>{if(reconnected&&!destroyed&&!isRuntimeHidden())void maintenance?.run("websocket-reconnect")},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V9 subscription]",s)}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
 function selectSymbol(symbol){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return controller.select(symbol,contract,timeframe);}
