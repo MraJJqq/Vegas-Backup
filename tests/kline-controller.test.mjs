@@ -981,29 +981,50 @@ test("native daily websocket events refresh Gate UTC+8 native 1d candles through
  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
 
-test("select retains the previous painted series until the selected IndexedDB cache read completes", async () => {
+test("select displays K-line and EMA from one matched cache snapshot", async () => {
  const source=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
  const start=source.indexOf("async function select(");
  const end=source.indexOf("function suspend()",start);
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
- const body=source.slice(start,end),cacheRead=body.indexOf("const cached=await read(key)");
- const emptyPaint=body.indexOf("render([],token,tf,null,false,false)");
- const cachedPaint=body.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)",cacheRead);
+ const body=source.slice(start,end);
+ const pairedRead=body.indexOf("const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])");
+ const pairedPaint=body.indexOf("render(candles,token,tf,displayEma,false,false)");
  const backgroundDbWait=body.indexOf("await displayDBPromise");
- assert.ok(cacheRead>=0&&emptyPaint>cacheRead,
-  "an empty K-line paint may happen only after the selected cache read confirms the series is empty");
- assert.ok(cachedPaint>cacheRead&&backgroundDbWait>cachedPaint,
-  "selected K-line cache paint must complete before awaiting the independent EMA database read");
-  assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
-  assert.ok(body.indexOf("const cachedEmaPromise=")<cacheRead, "EMA cache retrieval must start before awaiting the selected K-line cache");
-  assert.ok(body.indexOf("const cachedEmaPayload=await cachedEmaPromise")<body.indexOf("const displayDB=await displayDBPromise"), "cached EMA must be available before background verification waits for IndexedDB");
- assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
+ assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
+ assert.ok(pairedRead>body.indexOf("const cachedEmaPromise="),"both caches must be read in parallel");
+ assert.ok(pairedPaint>pairedRead&&backgroundDbWait>pairedPaint,
+  "the matched cache snapshot must be painted before background verification");
+ assert.match(body,/sameEmaSourceRows\(candles,cachedEmaPayload\.rows,tf\)\?cachedEmaPayload\.values:null/,
+  "EMA values may be displayed only when their source rows match the selected K-line rows");
+ assert.doesNotMatch(body,/cachedEmaPromise\.then\(payload=>[\s\S]*?setVegasEmaCandles/,
+  "EMA cache completion must not paint independently ahead of its matching K-line series");
+ assert.doesNotMatch(body.slice(0,pairedRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
   "D history must never be synthesized from 1H websocket updates");
 });
 
 
+
+test("realtime K-line and EMA are committed together after EMA persistence", async () => {
+ const source=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
+ const ingest=source.match(/async function ingestRealtime\([\s\S]*?\n async function reconcileBackfillUpdate/);
+ assert.ok(ingest,"realtime ingestion function must exist");
+ assert.doesNotMatch(ingest[0],/render\(/,
+  "websocket ingestion must stage rows instead of painting K-line ahead of EMA");
+ assert.match(ingest[0],/scheduleWrite\(key,incoming,false,"websocket-global-update"\)/,
+  "staged realtime rows must flow through the existing persistence pipeline");
+ const flush=source.match(/async function flushPendingWrites\([\s\S]*?\n async function request/);
+ assert.ok(flush,"debounced cache flush must exist");
+ assert.match(flush[0],/await updateEmaCache\(key,p\.rows\)/,
+  "EMA persistence must complete before the active snapshot is painted");
+ assert.match(flush[0],/render\(candles,selection,timeframe,emaValues\|\|null,emaResult\.deferred\)/,
+  "the active K-line snapshot must be painted only with its matching EMA values or with the overlay cleared");
+ const render=source.match(/function render\(rows,[\s\S]*?\n async function refreshNativeDaily/);
+ const noEmaBranch=render?.[0]?.slice(render[0].indexOf("}else{"))||"";
+ assert.ok(noEmaBranch.indexOf("setVegasEmaCandles?.([]")<noEmaBranch.indexOf("w.setCandles?.(displayRows"),
+  "missing EMA data must clear the previous overlay before the new K-line rows are submitted");
+});
 test("same-series EMA overlay retains its last good values by timestamp during background revalidation", async () => {
  const overlay=await readFile(new URL("../kline/v9-vegas-ema.js",import.meta.url),"utf8");
  const controller=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
@@ -1011,6 +1032,10 @@ test("same-series EMA overlay retains its last good values by timestamp during b
   "same-series cache refresh must retain the previous EMA overlay");
  assert.ok(overlay.includes("const oldPositions=new Map(candles.map((row,index)=>[row.t,index]))"),
   "retained EMA values must be remapped by candle timestamp");
- assert.ok(controller.includes("preserveExisting=!hasEma&&sameEmaSeries"),
-  "only the same symbol/timeframe series may retain its previous EMA while recalculating");
+ const render=controller.match(/function render\(rows,[\s\S]*?\n async function refreshNativeDaily/);
+ assert.ok(render,"controller render function must exist");
+ assert.match(render[0],/setVegasEmaCandles\?\.\(\[\],\{\s*\},false\);w\.setCandles/,
+  "an unpaired K-line repaint must clear stale EMA values before painting the new rows");
+ assert.doesNotMatch(render[0],/preserveExisting/,
+  "the controller must not carry forward EMA values from a different candle snapshot");
 });
