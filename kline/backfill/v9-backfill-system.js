@@ -1,5 +1,5 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-unified-pipeline-20261210-1";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-subscription-backfill-only-20261210-3";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
@@ -255,15 +255,18 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
 }
 function hasVerifiedCompletedHistory(task,meta,key,tf){
  return task?.status==="completed"&&task.result?.boundaryReached===true&&
-  meta?.historyBoundaryReached===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
-  meta.requestStatus!=="cache-integrity-mismatch"&&Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
+  meta?.historyBoundaryReached===true&&meta.historyComplete===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
+  meta.requestStatus!=="cache-integrity-mismatch"&&meta.latestGapStatus==="clear"&&
+  meta.cacheIntegrityStatus==="verified"&&meta.structureVerified===true&&
+  Number.isFinite(meta.newestTimestamp)&&meta.newestTimestamp>=expectedLatestCandleTimestamp(tf)&&
+  Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
   Number.isFinite(meta.oldestTimestamp)&&Number.isFinite(meta.newestTimestamp)&&
   meta.historyBoundaryProof?.oldestTimestamp===meta.oldestTimestamp&&
   isVerifiedHistoryBoundary(meta,key,null,tf);
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -313,7 +316,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    ...(preserveVerifiedHistory?{}:{historyComplete:false,latestGapStatus:"pending"}),
    requestStatus:"backfill-running"
   });
-  // The update engine owns routine latest OHLCV refresh. Backfill only fetches a tail when this device lacks the expected latest candle.
+  // Realtime subscriptions own routine latest OHLCV updates. Backfill fetches a tail only when this device lacks the expected latest closed candle.
   const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
   const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
@@ -481,7 +484,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
-     if(reason!=="integrity-mismatch"&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe)){
+     const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
+     if(!fullInventoryPass&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
@@ -553,12 +557,26 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
-      if(rerunRequested&&canSchedule()){const rerunKey=rerunTargetKey;rerunRequested=false;rerunTargetKey=null;queueMicrotask(()=>{if(canSchedule())void start("integrity-mismatch",rerunKey)})}
+      if(rerunRequested&&canSchedule()){const rerunKey=rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunReason="manual-refresh";queueMicrotask(()=>{if(canSchedule())void start(nextReason,rerunKey)})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch"){rerunRequested=true;rerunTargetKey=targetKey||rerunTargetKey}return runPromise}return start(reason,targetKey)}
+ function requestFullScan(reason="scheduled",targetKey=null){
+  if(!canSchedule())return runPromise;
+  if(running){
+   if(reason==="integrity-mismatch"||reason==="websocket-reconnect"||reason==="manual-refresh"){
+    const priority=value=>value==="integrity-mismatch"?3:value==="websocket-reconnect"?2:1;
+    if(!rerunRequested){rerunRequested=true;rerunReason=reason;rerunTargetKey=targetKey}
+    else{
+     if(priority(reason)>priority(rerunReason))rerunReason=reason;
+     if(targetKey===null||rerunTargetKey===null||targetKey!==rerunTargetKey)rerunTargetKey=null;
+    }
+   }
+   return runPromise;
+  }
+  return start(reason,targetKey);
+ }
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
