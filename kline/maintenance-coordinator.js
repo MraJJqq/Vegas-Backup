@@ -1,6 +1,6 @@
 export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
-  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0,lastBackfillRunAt=0;
+  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",pendingTargetKey=null,lifecycleEpoch=0,initialBackfillStarted=false;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
   const settle=work=>Promise.resolve().then(work).then(
@@ -15,7 +15,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     return failures+(value.engineFailed&&failures===0?1:0)+(value.interrupted&&!value.skipped&&failures===0&&!value.engineFailed?1:0);
   };
 
-  async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
+  async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch,targetKey=null) {
     if(resuming) await controller.resume();
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
     // One device-local inventory seeds the latest-data engine. Backfill always
@@ -27,12 +27,12 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     const update=await settle(()=>controller.refreshAll(inventory));
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
     let backfillResult;
-    const backfillDue=resuming||reason==="integrity-mismatch"||!lastBackfillRunAt;
+    const backfillDue=resuming||reason==="integrity-mismatch"||!initialBackfillStarted;
     if(backfillDue){
-      lastBackfillRunAt=Date.now();
-      backfillResult=await settle(()=>resuming?backfill.resume():backfill.requestFullScan(reason));
+      initialBackfillStarted=true;
+      backfillResult=await settle(()=>resuming?backfill.resume():backfill.requestFullScan(reason,targetKey||undefined));
     }else{
-      backfillResult={status:"fulfilled",value:{skipped:true,reason:"24-hour-audit-not-due"}};
+      backfillResult={status:"fulfilled",value:{skipped:true,reason:"no-backfill-trigger"}};
     }
     const inventoryFailures=inventoryResult.status==="rejected"?1:0;
     const updateFailures=failureCount(update);
@@ -47,28 +47,30 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     };
   }
 
-  function startCycle(reason,resuming=false) {
-    const current=executeCycle(reason,resuming,lifecycleEpoch).finally(()=>{
+  function startCycle(reason,resuming=false,targetKey=null) {
+    const current=executeCycle(reason,resuming,lifecycleEpoch,targetKey).finally(()=>{
       if(cyclePromise===current)cyclePromise=null;
       if(pendingRun&&!resumePromise&&canRun()){
-        const nextReason=pendingReason;
+        const nextReason=pendingReason,nextTargetKey=pendingTargetKey;
         pendingRun=false;
         pendingReason="scheduled";
-        queueMicrotask(()=>{if(canRun()&&!cyclePromise)void startCycle(nextReason,false)});
+        pendingTargetKey=null;
+        queueMicrotask(()=>{if(canRun()&&!cyclePromise)void startCycle(nextReason,false,nextTargetKey)});
       }
     });
     cyclePromise=current;
     return current;
   }
 
-  function run(reason="scheduled") {
+  function run(reason="scheduled",targetKey=null) {
     if(!canRun())return Promise.resolve({skipped:true,reason:"not-active"});
     if(cyclePromise){
       pendingRun=true;
       if(reason==="integrity-mismatch"||pendingReason!=="integrity-mismatch")pendingReason=reason;
+      if(targetKey)pendingTargetKey=targetKey;
       return cyclePromise;
     }
-    return startCycle(reason,false);
+    return startCycle(reason,false,targetKey);
   }
 
   function suspend(){
@@ -77,6 +79,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     lifecycleEpoch++;
     pendingRun=false;
     pendingReason="scheduled";
+    pendingTargetKey=null;
     controller.suspend();
     backfill.suspend();
   }
@@ -93,15 +96,17 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
       if(!canRun())return false;
       pendingRun=false;
       pendingReason="scheduled";
+      pendingTargetKey=null;
       await startCycle("resume",true);
       return true;
     })().finally(()=>{
       if(resumePromise===current)resumePromise=null;
       if(pendingRun&&canRun()&&!cyclePromise){
-        const nextReason=pendingReason;
+        const nextReason=pendingReason,nextTargetKey=pendingTargetKey;
         pendingRun=false;
         pendingReason="scheduled";
-        queueMicrotask(()=>{if(canRun()&&!cyclePromise)void startCycle(nextReason,false)});
+        pendingTargetKey=null;
+        queueMicrotask(()=>{if(canRun()&&!cyclePromise)void startCycle(nextReason,false,nextTargetKey)});
       }
     });
     resumePromise=current;
