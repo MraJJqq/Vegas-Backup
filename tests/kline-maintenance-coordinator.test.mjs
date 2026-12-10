@@ -36,6 +36,18 @@ test("integrity repair and websocket reconnect triggers are queued without a lat
   coordinator.destroy();
 });
 
+test("manual refresh is routed to a targeted backfill after startup",async()=>{
+  const calls=[];
+  const controller={suspend(){},resume(){return Promise.resolve(true)},destroy(){}};
+  const backfill={requestFullScan(reason,key){calls.push([reason,key]);return Promise.resolve({failed:0})},
+    suspend(){},resume(){return Promise.resolve({failed:0})},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
+  await coordinator.run("open");
+  await coordinator.run("manual-refresh","series-A");
+  assert.deepEqual(calls,[["open",undefined],["manual-refresh","series-A"]]);
+  coordinator.destroy();
+});
+
 test("resume restores the selected series and resumes the persistent backfill queue",async()=>{
   const calls=[];
   const controller={suspend(){calls.push("controller-suspend")},resume(){calls.push("controller-resume");return Promise.resolve(true)},destroy(){}};
