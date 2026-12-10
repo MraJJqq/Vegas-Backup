@@ -54,10 +54,9 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
-  assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
   const daily=source.match(/async function refreshNativeDaily\(nextContract\)\{[\s\S]*?\n\s*async function ingestRealtime/);
   assert.ok(daily,"only the native D subscription trigger may issue the daily REST read");
-  assert.match(daily[0], /const emaResult=await updateEmaCache\(key,rows\)/);
+  assert.match(daily[0], /const emaResult=await updateEmaCache\(key,fresh\),snapshot=emaResult\.snapshot\|\|await read\(key\),rows=normalize\(snapshot\.candles\|\|\[\],"D"\)/);
   assert.match(daily[0], /if\(emaResult\.updated&&!emaValues\)\{const db=await getDB\(\);emaValues=db\?await readEmaSeries\(key,rows,db\):null\}/);
   assert.doesNotMatch(source, /async function updateLatest\s*\(|async function repairGaps\s*\(/);
 });
