@@ -350,7 +350,8 @@ test("EMA renders from available local history while backfill continues", async 
   const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("function scheduleCacheMaintenance(key)"));
   assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
   assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
-  assert.match(controller, /cacheMaintenancePending:!!legacy\|\|integrity\.invalidRows>0\|\|integrity\.rowKeyMismatches>0/, "only actionable cache cleanup conditions may schedule maintenance");
+  assert.match(cacheRead, /const cacheMaintenancePending=!!legacy\|\|rawRows\.length!==persistedRows\.length\|\|metadataMismatch/, "only actionable cache cleanup conditions may schedule background maintenance");
+  assert.doesNotMatch(cacheRead, /inspectCandleCacheIntegrity/, "deep integrity checks must not block the immediate cache read");
   assert.doesNotMatch(controller, /cacheMaintenancePending:[^;]*integrity\.mismatch/, "persistent history gaps must not trigger repeated cache cleanup transactions");
   assert.match(controller, /candleCount:integrity\.rows\.length,oldestTimestamp:integrity\.rows\[0\]\?\.t\?\?null,newestTimestamp:integrity\.rows\.at\(-1\)\?\.t\?\?null/, "background maintenance must reconcile cached metadata bounds");
   assert.match(controller, /const unresolvedIssues=integrity\.issues\.filter\(issue=>issue==="internal-gaps"\|\|issue==="ohlcv-conflicts"\)/, "unresolved history gaps remain flagged without rerunning cleanup");
@@ -446,7 +447,7 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 });
 
 
-test("cache integrity mismatches request a serialized full-history patrol", async () => {
+test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
@@ -470,7 +471,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit;/);
   assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
@@ -502,7 +503,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
   assert.match(runtime,/maintenance\?\.run\("websocket-reconnect"\)/);
-  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit;/);
   assert.doesNotMatch(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(controller,/async function queueEmaRepair\(key,error\)/);
   assert.match(controller,/async function runEmaRepairQueue\(\)/);

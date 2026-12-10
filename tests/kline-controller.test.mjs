@@ -179,6 +179,17 @@ test("empty IndexedDB cache initializes keyed metadata on the first realtime wri
  }finally{controller.destroy()}
 });
  
+test("IndexedDB cache reads defer deep integrity inspection until after cache-first display", async () => {
+ const source=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
+ const read=source.match(/async function read\(key\)\{[\s\S]*?\n \}\n function scheduleCacheMaintenance/);
+ assert.ok(read,"IndexedDB read path must remain explicit");
+ assert.doesNotMatch(read[0],/inspectCandleCacheIntegrity/,"deep integrity inspection must not block the cached candle read");
+ assert.match(read[0],/candles:merge\(persistedRows/,"normalized cached candles must be returned immediately");
+ const maintenance=source.slice(source.indexOf("function scheduleCacheMaintenance"),source.indexOf("async function writeUnlocked"));
+ assert.match(maintenance,/inspectCandleCacheIntegrity/,"deep integrity inspection remains in background maintenance");
+ assert.match(maintenance,/source:"background-cache-maintenance"/,"background mismatches must still trigger targeted repair");
+});
+
 test("cache reads emit a repair event and revoke stale completion when metadata count is wrong", async () => {
  const contract="SIM_CACHE_MISMATCH_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch,events=[];
  const db=await openTestDB(),seedTx=db.transaction(["candleRows","seriesMeta"],"readwrite");
@@ -190,8 +201,10 @@ test("cache reads emit a repair event and revoke stale completion when metadata 
  const controller=createGateKlineController({instruments:[],isHidden:()=>false,onState:state=>events.push(state)});
  try{
   await wait(controller.select("SIM_CACHE_MISMATCH_READ",contract,"1H"));
+  for(let attempt=0;attempt<30&&!events.some(state=>state.status==="cache-integrity-mismatch");attempt++)await new Promise(resolve=>setTimeout(resolve,10));
   const event=events.find(state=>state.status==="cache-integrity-mismatch");
-  assert.ok(event,"integrity mismatch must be surfaced to the runtime");
+  assert.ok(event,"background integrity mismatch must be surfaced to the runtime");
+  assert.equal(event.source,"background-cache-maintenance");
   assert.ok(event.issues.includes("metadata-count-mismatch"));
   await new Promise(resolve=>setTimeout(resolve,300));
   const meta=await readStore("seriesMeta",key);

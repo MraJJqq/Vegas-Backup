@@ -163,7 +163,7 @@ flush_start = controller.find("async function flushPendingWrites()")
 flush_end = controller.find("async function request(url,tf", flush_start)
 flush = controller[flush_start:flush_end]
 realtime_write = flush.find("await write(key,p.rows")
-persisted_read = flush.find("const snapshot=await read(key),emaResult=await updateEmaCache(key,snapshot.candles)")
+persisted_read = flush.find("const emaResult=await updateEmaCache(key,p.rows),snapshot=emaResult.snapshot||await read(key)")
 ema_verify = flush.find("readEmaSeries(key,snapshot.candles,db)")
 if min(flush_start, flush_end, realtime_write, persisted_read, ema_verify) < 0 or not (realtime_write < persisted_read < ema_verify):
     fail("realtime K-line writes must persist first, then update and verify EMA from the persisted cache")
@@ -213,8 +213,8 @@ if "truncated:" in controller or "cache-memory-limit" in controller:
     fail("V9 volatile fallback still truncates candle history")
 if 'createIndex("series","series"' not in controller or not ('rowsStore.put({id:key+"|"+c.t,series:key,...c})' in controller or 'rowsStore.put({id,series:key,...row})' in controller) or 'const id=key+"|"+row.t' not in controller:
     fail("V9 per-candle IndexedDB storage is missing")
-if "navigator.storage?.estimate" not in controller or "cache-storage-pressure" not in controller:
-    fail("V9 browser storage pressure monitoring is missing")
+if "navigator.storage?.estimate" in controller or "cache-storage-pressure" in controller:
+    fail("obsolete one-shot browser storage pressure check remains in the K-line runtime")
 if "memoryCacheIncomplete" not in controller:
     fail("V9 fallback cache eviction can incorrectly mark partial history complete")
 if "discardedLegacyArray" not in controller:
