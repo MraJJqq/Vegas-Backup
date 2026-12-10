@@ -856,7 +856,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA corruption fixture write failed"));
     });
     db.close();
-    await wait(controller.refresh());
+    await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
