@@ -16,7 +16,7 @@ test("rolling cards start paused by default", async () => {
 test("backfill skips completed history and performs source verification only when required", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
-  assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
+  assert.match(backfill, /shouldRunFullHistoryAudit\(\{invalidRowCount:invalidRawRows\.length,rowKeyMismatch,metadataBoundsMismatch,metadataCountMismatch,internalGapCount\}\)/);
   assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(backfill, /hasVerifiedCompletedHistory/);
   assert.match(backfill, /backfill-series-scan-skipped/);
@@ -274,7 +274,7 @@ test("WebSocket reconnect delegates gap recovery to the backfill queue only afte
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
   assert.match(manager,/if\(reconnected\)onResync\(\{reconnected:true\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(reconnected&&!destroyed&&!isRuntimeHidden\(\)\)void maintenance\?\.run\("websocket-reconnect"\)\}/);
+  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(!reconnected\|\|destroyed\|\|isRuntimeHidden\(\)\)return;if\(suppressResumeResync\)\{suppressResumeResync=false;return;\}void maintenance\?\.run\("websocket-reconnect"\)\}/);
   assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
@@ -294,7 +294,7 @@ test("EMA renders from available local history while backfill continues", async 
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
-  assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
+  assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /isEmaCacheReadSourceReady\(rows,tf\)/);
   const cachedReader = controller.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
   assert.ok(cachedReader, "EMA cache reader must exist");
@@ -302,10 +302,12 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(cachedReader[0], /isValidHistoryBoundaryProof|isEmaHistoryReady|historyMeta/,
     "valid cached EMA display must not depend on history-boundary proof");
   assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
-  assert.match(controller, /if\(!isEmaLocalSourceReady\(snapshot,sourceRows,tf\)\)\{/);
-  assert.match(controller, /const \[cached,displayDB\]=await Promise\.all\(\[read\(key\),getDB\(\)\]\)/);
+  assert.match(controller, /const localSourceReady=isEmaLocalSourceReady\(snapshot,sourceRows,tf\)/);
+  assert.match(controller, /const cached=await read\(key\)/);
+  assert.match(controller, /const displayDBPromise=displayRows\.length\?getDB\(\):Promise\.resolve\(null\)/);
   assert.match(controller, /async function readEmaDisplayCache\(key,rows,db\)/);
-  assert.match(controller, /displayDB\?await readEmaDisplayCache\(key,displayRows,displayDB\):null/);
+  assert.match(controller, /const hotEma=displayRows\.length\?getHotEma\(key,displayRows\):null/);
+  assert.match(controller, /const cachedEmaPromise=displayRows\.length\?\(hotEma\?Promise\.resolve\(hotEma\):displayDBPromise\.then\(db=>db\?readEmaDisplayCache\(key,displayRows,db\):null\)\):Promise\.resolve\(null\)/);
   assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
   assert.match(controller, /Full signatures, source compatibility and rebuilds run only after cached EMA is painted/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
@@ -341,7 +343,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("function suspend()"));
-  const durableCacheRead=activeSelect.indexOf("const [cached,displayDB]=await Promise.all([read(key),getDB()])");
+  const durableCacheRead=activeSelect.indexOf("const cached=await read(key)");
   assert.ok(durableCacheRead >= 0, "selection must read the durable IndexedDB cache");
   assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNativeDaily\s*\(|request\(/, "selection must not launch any REST request");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
@@ -450,7 +452,8 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
+  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"/);
+  assert.doesNotMatch(runtime, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
   assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\("open"\)/);
   assert.match(backfill, /function requestFullScan\(reason="scheduled",targetKey=null\)[\s\S]*?reason==="integrity-mismatch"\|\|reason==="websocket-reconnect"\|\|reason==="manual-refresh"/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{const rerunKey=rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunReason="manual-refresh";queueMicrotask/);
