@@ -994,9 +994,9 @@ test("select retains the previous painted series until the selected IndexedDB ca
   "an empty K-line paint may happen only after the selected cache read confirms the series is empty");
  assert.ok(cachedPaint>cacheRead&&backgroundDbWait>cachedPaint,
   "selected K-line cache paint must complete before awaiting the independent EMA database read");
- assert.match(body,/const hotEma=displayRows\.length\?getHotEma\(key,displayRows\):null/);
- assert.ok(body.indexOf("const hotEma=")<body.indexOf("const displayDBPromise="), "EMA hot cache must be checked before opening IndexedDB");
- assert.ok(body.indexOf("const cachedEma=await cachedEmaPromise")<body.indexOf("const displayDB=await displayDBPromise"), "EMA hot cache must be available before the durable DB wait");
+  assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
+  assert.ok(body.indexOf("const cachedEmaPromise=")<cacheRead, "EMA cache retrieval must start before awaiting the selected K-line cache");
+  assert.ok(body.indexOf("const cachedEmaPayload=await cachedEmaPromise")<body.indexOf("const displayDB=await displayDBPromise"), "cached EMA must be available before background verification waits for IndexedDB");
  assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,

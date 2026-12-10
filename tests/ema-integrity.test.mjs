@@ -155,14 +155,16 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
   assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/,
-    "cached K-line paints first; matching cached EMA attaches asynchronously");
+    "K-line and EMA cache results paint independently when each is ready");
   assert.match(render[0], /displayedEmaKey===seriesKey/,
     "last-known-good EMA may only be reused for the same symbol/timeframe identity");
   assert.match(render[0], /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/,
     "a different series must not inherit the previous series EMA overlay");
   assert.doesNotMatch(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
-  assert.match(source, /render\(candles,token,tf,cachedEma,false,false\)/,
-    "the target series is rendered with its own cached EMA");
+  assert.match(source, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/,
+    "EMA cache retrieval starts independently of the selected K-line cache read");
+  assert.match(source, /setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/,
+    "the target series paints its own cached EMA without waiting for the K-line renderer");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
 

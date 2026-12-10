@@ -303,13 +303,15 @@ test("EMA renders from available local history while backfill continues", async 
     "valid cached EMA display must not depend on history-boundary proof");
   assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /const localSourceReady=isEmaLocalSourceReady\(snapshot,sourceRows,tf\)/);
+  assert.match(controller, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
+  assert.match(controller, /async function readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
   assert.match(controller, /const cached=await read\(key\)/);
+  assert.ok(controller.indexOf("const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries})") < controller.indexOf("const cached=await read(key)"),
+    "EMA cache retrieval must start before awaiting K-line cache retrieval");
+  assert.match(controller, /independent:true/);
   assert.match(controller, /const displayDBPromise=displayRows\.length\?getDB\(\):Promise\.resolve\(null\)/);
-  assert.match(controller, /async function readEmaDisplayCache\(key,rows,db\)/);
-  assert.match(controller, /const hotEma=displayRows\.length\?getHotEma\(key,displayRows\):null/);
-  assert.match(controller, /const cachedEmaPromise=displayRows\.length\?\(hotEma\?Promise\.resolve\(hotEma\):displayDBPromise\.then\(db=>db\?readEmaDisplayCache\(key,displayRows,db\):null\)\):Promise\.resolve\(null\)/);
   assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
-  assert.match(controller, /Full signatures, source compatibility and rebuilds run only after cached EMA is painted/);
+  assert.match(controller, /Full signatures, source compatibility and rebuilds run after independent cache display/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
   assert.match(controller, /timezone=utc8/);
   assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
@@ -323,7 +325,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries/);
   assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/);
-  assert.match(controller, /render\(candles,token,tf,cachedEma,false,false\)/);
+  assert.match(controller, /setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
+  assert.match(controller, /independent:true/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.match(controller, /render\(candles,token,tf,null,false,false\)/);
   assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
