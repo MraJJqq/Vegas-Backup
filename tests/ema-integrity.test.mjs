@@ -44,7 +44,7 @@ test("all seven EMA periods use SMA seed and the standard recursive EMA formula"
 
 test("shorter EMA periods are not blocked by the longest configured period", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const readiness = source.match(/function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  const readiness = source.match(/export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
   assert.ok(readiness, "local EMA readiness predicate must exist");
   assert.match(readiness[0], /closedCount>=Math\.min\(\.\.\.EMA_PERIODS\)/);
   assert.doesNotMatch(readiness[0], /closedCount>=Math\.max\(\.\.\.EMA_PERIODS\)/);
@@ -87,20 +87,17 @@ test("diagnostics validate EMA record identity, closed-source signature and late
 // Exchange-history completion remains proof-gated, while local EMA calculation uses its own readiness.
 test("EMA history completion remains proof-gated and local EMA eligibility is independent", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const ready = source.match(/function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  const ready = source.match(/function isEmaHistoryReady\(snapshot,tf\)\{[\s\S]*?\n\}/);
   assert.ok(ready, "EMA readiness predicate must exist");
   assert.match(ready[0], /snapshot\.cacheMode==="indexeddb"/);
   assert.match(ready[0], /snapshot\.historyBoundaryReached===true/);
   assert.match(ready[0], /snapshot\.historyComplete===true/);
   assert.match(ready[0], /isValidHistoryBoundaryProof\(snapshot\.historyBoundaryProof/);
-  assert.match(ready[0], /isHistoryCacheConsistent\(snapshot,valid,tf\)/);
-  assert.match(ready[0], /isHistorySnapshotVerified\(snapshot,valid,tf,now\)/);
-  assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
-  assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
+  assert.doesNotMatch(ready[0], /isHistoryCacheConsistent|isHistorySnapshotVerified|findCandleGaps|hasLatestCoverage/, "history proof check must not rescan candle rows already checked by local readiness");
   const lifecycle = source.match(/export function getEmaReadiness\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
   assert.ok(lifecycle, "all EMA consumers must share one readiness classifier");
-  assert.match(lifecycle[0], /isEmaSourceReady\(snapshot,rows,tf,now\)/);
-  assert.match(lifecycle[0], /isEmaHistoryReady\(snapshot,rows,tf,now\)/);
+  assert.match(lifecycle[0], /isEmaLocalSourceReady\(snapshot,rows,tf,now\)/);
+  assert.match(lifecycle[0], /isEmaHistoryReady\(snapshot,tf\)/);
   assert.match(lifecycle[0], /"unavailable"/);
   assert.match(lifecycle[0], /"provisional"/);
   assert.match(lifecycle[0], /"verified"/);
