@@ -184,6 +184,7 @@ test("IndexedDB cache reads defer deep integrity inspection until after cache-fi
  const read=source.match(/async function read\(key\)\{[\s\S]*?\n \}\n function scheduleCacheMaintenance/);
  assert.ok(read,"IndexedDB read path must remain explicit");
  assert.doesNotMatch(read[0],/inspectCandleCacheIntegrity/,"deep integrity inspection must not block the cached candle read");
+ assert.doesNotMatch(read[0],/cacheIntegrityStatus==="pending"/,"routine write-pending metadata must not trigger a full-history integrity scan");
  assert.match(read[0],/candles:merge\(persistedRows/,"normalized cached candles must be returned immediately");
  const maintenance=source.slice(source.indexOf("function scheduleCacheMaintenance"),source.indexOf("async function writeUnlocked"));
  assert.match(maintenance,/inspectCandleCacheIntegrity/,"deep integrity inspection remains in background maintenance");
@@ -985,10 +986,17 @@ test("select retains the previous painted series until the selected IndexedDB ca
  const start=source.indexOf("async function select(");
  const end=source.indexOf("function suspend()",start);
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
- const body=source.slice(start,end),cacheRead=body.indexOf("await Promise.all([read(key),getDB()])");
+ const body=source.slice(start,end),cacheRead=body.indexOf("const cached=await read(key)");
  const emptyPaint=body.indexOf("render([],token,tf,null,false,false)");
+ const cachedPaint=body.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)",cacheRead);
+ const backgroundDbWait=body.indexOf("await displayDBPromise");
  assert.ok(cacheRead>=0&&emptyPaint>cacheRead,
-  "an empty K-line paint may happen only after IndexedDB confirms the selected series is empty");
+  "an empty K-line paint may happen only after the selected cache read confirms the series is empty");
+ assert.ok(cachedPaint>cacheRead&&backgroundDbWait>cachedPaint,
+  "selected K-line cache paint must complete before awaiting the independent EMA database read");
+ assert.match(body,/const hotEma=displayRows\.length\?getHotEma\(key,displayRows\):null/);
+ assert.ok(body.indexOf("const hotEma=")<body.indexOf("const displayDBPromise="), "EMA hot cache must be checked before opening IndexedDB");
+ assert.ok(body.indexOf("const cachedEma=await cachedEmaPromise")<body.indexOf("const displayDB=await displayDBPromise"), "EMA hot cache must be available before the durable DB wait");
  assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
