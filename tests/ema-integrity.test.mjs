@@ -56,7 +56,7 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
   assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
   assert.match(source, /const db=await getDB\(\),verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
-  assert.match(source, /const emaDB=await getDB\(\),verifiedEma=emaResult\.updated&&emaDB\?await verifyLatestEma\(key,repaired,emaDB\):null/);
+  assert.match(source, /if\(emaResult\.status==="failed"\)\{[\s\S]*?fallback\.cacheMode!=="memory"/, "latest repair must preserve the volatile-cache fallback when IndexedDB is unavailable");
 });
 
 test("incremental EMA corruption triggers a full-series rebuild before success", async () => {

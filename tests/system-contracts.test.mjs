@@ -13,11 +13,11 @@ test("rolling cards start paused by default", async () => {
   assert.match(cards, /var paused=true;/);
 });
 
-test("every backfill patrol scans local history and preserves the persisted 24-hour Gate source audit", async () => {
+test("backfill patrol scans local history without recurring 24-hour Gate source audits", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
-  assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
+  assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.doesNotMatch(backfill, /routineProofFresh|backfill-series-scan-skipped/);
   assert.match(backfill, /Every backfill patrol verifies the complete persisted local series/);
   assert.match(backfill, /function resume\(\)[\s\S]*?start\("scheduled"\)/);
@@ -267,12 +267,14 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("global WebSocket reconnect triggers REST reconciliation after all subscriptions are acknowledged", async () => {
+test("WebSocket reconnect performs throttled REST reconciliation only after the first ready connection", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
-  assert.match(manager,/onResync\(\)/);
+  assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
+  assert.match(manager,/if\(reconnected\)onResync\(\{reconnected:true\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(null,\{force:true\}\)\}/);
+  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(reconnected&&!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(\)\}/);
+  assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
@@ -300,19 +302,23 @@ test("EMA renders from available local history while backfill continues", async 
     "valid cached EMA display must not depend on history-boundary proof");
   assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /if\(!isEmaLocalSourceReady\(snapshot,sourceRows,tf\)\)\{/);
-  assert.match(controller, /sameEmaSourceRows\(candles,latestRows,tf\)/);
-  assert.match(controller, /const currentRows=normalize\(candles,tf\),currentEma=await readEmaSeries\(key,currentRows,db\)/);
+  assert.match(controller, /const \[cached,displayDB\]=await Promise\.all\(\[read\(key\),getDB\(\)\]\)/);
+  assert.match(controller, /async function readEmaDisplayCache\(key,rows,db\)/);
+  assert.match(controller, /displayDB\?await readEmaDisplayCache\(key,displayRows,displayDB\):null/);
+  assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB\)/);
+  assert.match(controller, /Full signatures, source compatibility and rebuilds run only after cached EMA is painted/);
+  assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
   assert.match(controller, /timezone=utc8/);
   assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
   assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
-  assert.match(controller, /aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
-  assert.match(controller, /aggregateDailyLive\(dailyHourly\)/);
+  assert.doesNotMatch(controller, /aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
+  assert.doesNotMatch(controller, /aggregateDailyLive\(dailyHourly\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /displayedEmaKey===seriesKey/);
   assert.match(controller, /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
-  assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
+  assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries/);
   assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/);
   assert.match(controller, /render\(candles,token,tf,cachedEma,false,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
@@ -334,7 +340,9 @@ test("EMA renders from available local history while backfill continues", async 
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
   assert.ok(activeSelect.indexOf("render(candles,token,tf,null,false,false)") < activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)"), "cached K-line must render before the latest REST refresh");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
-  assert.ok(activeSelect.indexOf("const cached=await read(key)") < activeSelect.indexOf("render(candles,token,tf,null,false,false)"), "cache read must precede first paint");
+  const durableCacheRead=activeSelect.indexOf("const [cached,displayDB]=await Promise.all([read(key),getDB()])");
+  assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < durableCacheRead, "volatile cache may paint before IndexedDB opens");
+  assert.ok(durableCacheRead < activeSelect.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)"), "durable IndexedDB cache must paint before REST refresh");
   const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("function scheduleCacheMaintenance(key)"));
   assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
   assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
@@ -342,7 +350,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cacheMaintenancePending:[^;]*integrity\.mismatch/, "persistent history gaps must not trigger repeated cache cleanup transactions");
   assert.match(controller, /candleCount:integrity\.rows\.length,oldestTimestamp:integrity\.rows\[0\]\?\.t\?\?null,newestTimestamp:integrity\.rows\.at\(-1\)\?\.t\?\?null/, "background maintenance must reconcile cached metadata bounds");
   assert.match(controller, /const unresolvedIssues=integrity\.issues\.filter\(issue=>issue==="internal-gaps"\|\|issue==="ohlcv-conflicts"\)/, "unresolved history gaps remain flagged without rerunning cleanup");
-  assert.match(controller, /history-backfill-paused/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "legacy controller history queue must be removed");
   assert.match(controller, /markDBUnavailable/);
 });
 
@@ -366,8 +374,9 @@ test("bottom signal display system and its orphaned modules are fully removed", 
 test("V9 startup checks the local cache once and symbol rotation never owns the backfill lifecycle", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol,true)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
+  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
   assert.match(startup, /runKlineMaintenance\(\)/);
+  assert.doesNotMatch(startup, /controller\.refreshAll\(null,\{force:true\}\)/, "startup all-series REST refresh is owned by the maintenance coordinator, not duplicated by runtime");
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
@@ -446,10 +455,10 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-01/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-02/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
-  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(runtime, /maintenance\.resume\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
@@ -457,8 +466,8 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
@@ -470,22 +479,24 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v9-backfill-system.js");
   const runtime=await source("modules/v9-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
   assert.match(controller,/async function refreshAll\(inventory=null,options=\{\}\)/);
+  assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "controller no longer contains a legacy full-history queue");
+  assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
   assert.match(controller,/buildPatrolPlan\(instruments,symbol,timeframe\)/);
   assert.match(controller,/options\.force!==true/);
   assert.match(controller,/Math\.min\(2,plan\.length\)/);
   assert.match(controller,/latest-patrol-finished/);
   assert.match(controller,/latestPatrolOffset/);
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
-  assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\]\]/);
-  assert.match(controller,/aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
-  assert.match(controller,/aggregateDailyLive\(dailyHourly\)/);
-  assert.match(controller,/daily-live-seed/);
+  assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
+  assert.doesNotMatch(controller,/aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
+  assert.doesNotMatch(controller,/aggregateDailyLive\(dailyHourly\)/);
+  assert.doesNotMatch(controller,/daily-live-seed/);
   assert.match(manager,/buildGateSubscriptionPlan/);
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.doesNotMatch(runtime,/createLatestPatrolScheduler/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
-  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
+  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.doesNotMatch(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(controller,/async function queueEmaRepair\(key,error\)/);
   assert.match(controller,/async function runEmaRepairQueue\(\)/);
   assert.match(controller,/emaRepair\|/);
@@ -494,7 +505,7 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
   assert.match(maintenance,/backfill\.requestFullScan\(reason\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
-  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime,/if\(INSTRUMENTS\.length!==22/);
 });

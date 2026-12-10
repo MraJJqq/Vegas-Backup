@@ -28,14 +28,15 @@ export function createVegasEmaOverlay({canvas,view=null}={}){
  }
  function setCandles(next,precomputed=null,preserveExisting=false){
   const incoming=Array.isArray(next)?next:[];
-  if(preserveExisting&&canReuseCandles(incoming)){
-   const oldPositions=new Map(candles.map((row,index)=>[row.t,{row,index}])),nextEmas=new Map();
+  if(preserveExisting&&candles.length){
+   // Same-series stale-while-revalidate: retain the last good EMA values by candle
+   // timestamp until the controller supplies a newly verified EMA cache.
+   const oldPositions=new Map(candles.map((row,index)=>[row.t,index])),nextEmas=new Map();
    for(const def of EMA_DEFS){
     const old=emas.get(def.period),out=new Float64Array(incoming.length);out.fill(NaN);
     if(old)for(let i=0;i<incoming.length;i++){
-     const prior=oldPositions.get(incoming[i].t);if(!prior)continue;
-     const same=prior.row.o===incoming[i].o&&prior.row.h===incoming[i].h&&prior.row.l===incoming[i].l&&prior.row.c===incoming[i].c&&prior.row.v===incoming[i].v;
-     if(same&&Number.isFinite(old[prior.index]))out[i]=old[prior.index];
+     const prior=oldPositions.get(incoming[i].t);
+     if(prior!==undefined&&Number.isFinite(old[prior]))out[i]=old[prior];
     }
     nextEmas.set(def.period,out);
    }

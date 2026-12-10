@@ -1,11 +1,11 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-global-subscription-20261209-3";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-cache-first-native-d-20261210-1";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
-const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2, HISTORY_SOURCE_AUDIT_INTERVAL=24*60*60*1000;
+const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
 const TF=Object.freeze(["1H","2H","4H","8H","D"]);
 const STEP=Object.freeze({"1H":3600,"2H":7200,"4H":14400,"8H":28800,"D":86400});
 const INTERVAL=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
@@ -375,7 +375,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   // Every patrol inspects every local row. Gate's full historical OHLCV audit is
   // performed on first validation, after structural damage, and at the configured audit interval.
   // This preserves source reconciliation without downloading the entire history every five minutes.
-  const fullHistoryAuditDue=forceFullHistoryAudit||meta.fullHistoryGateAuditVersion!==2||!Number.isFinite(meta.fullHistoryGateVerifiedAt)||Date.now()-meta.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL;
+  const fullHistoryAuditDue=forceFullHistoryAudit||meta.fullHistoryGateAuditVersion!==2||!Number.isFinite(meta.fullHistoryGateVerifiedAt);
   let historyAuditPatch={};
   if(fullHistoryAuditDue){
    const historyFrom=rows[0].t;

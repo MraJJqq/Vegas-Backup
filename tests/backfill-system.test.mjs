@@ -304,7 +304,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await new Promise((resolve,reject)=>{timedAuditTx.oncomplete=resolve;timedAuditTx.onerror=timedAuditTx.onabort=()=>reject(timedAuditTx.error)});
   timedAuditDB.close();
   await system.start();
-  assert.ok((await readOne("seriesMeta",seeded.key )).fullHistoryGateVerifiedAt>oneDayAgo,"full Gate source audit must run again once the 24-hour interval expires");
+  assert.equal((await readOne("seriesMeta",seeded.key )).fullHistoryGateVerifiedAt,oneDayAgo,"elapsed 24-hour interval must not trigger another full Gate source audit");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");

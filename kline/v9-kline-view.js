@@ -1,4 +1,4 @@
-import{createVegasEmaOverlay}from"./v9-vegas-ema.js?v=v9-local-kline-20261207-02";
+import{createVegasEmaOverlay}from"./v9-vegas-ema.js?v=v9-ema-stale-while-revalidate-20261210-1";
 import{VIEWPORT_STORAGE_KEY,captureViewportState,normalizeViewportState,migrateLegacyViewportState,resolveViewportRight}from"./v9-viewport-state.js?v=v9-viewport-anchor-20261203-1";
 export function createV9KlineView({host,onInteractionChange=()=>{}}){
 if(!host)throw new TypeError("K-line host element is required");
@@ -47,7 +47,6 @@ canvas.addEventListener("wheel",e=>{e.preventDefault();if(e.deltaX===0&&e.deltaY
 canvas.addEventListener("touchmove",e=>e.preventDefault(),{passive:false,signal});canvas.addEventListener("contextmenu",e=>e.preventDefault(),{signal});["gesturestart","gesturechange","gestureend"].forEach(n=>canvas.addEventListener(n,e=>e.preventDefault(),{signal}));
 const observer=new ResizeObserver(resize);observer.observe(host);window.addEventListener("orientationchange",handleOrientationChange,{signal});window.addEventListener("resize",handleOrientationChange,{signal});if(screen.orientation?.addEventListener)screen.orientation.addEventListener("change",handleOrientationChange,{signal});window.addEventListener("pagehide",()=>{resetInteraction();persistViewport()},{signal});window.addEventListener("pageshow",resetInteraction,{signal});window.addEventListener("blur",resetInteraction,{signal});document.addEventListener("visibilitychange",()=>{if(document.hidden){resetInteraction();persistViewport()}else resetInteraction()},{signal});resize();
 function setCandles(a,{preserveViewport=true}={}){const next=Array.isArray(a)?a:[];if(preserveViewport&&C.length){const current=captureViewportState(C,right,barW);if(current)viewportState=current;}C=next;inited=false;if(!C.length){right=0;vel=0;lo=0;hi=1;ask();return;}if(preserveViewport){const mapped=resolveViewportRight(C,viewportState,W);if(mapped!==null)right=mapped;setRight(right);saveViewport()}else{vel=0;if(viewportState){barW=viewportState.barW;const mapped=resolveViewportRight(C,viewportState,W);if(mapped!==null)right=mapped;else setRight(C.length-1+RIGHT_GAP_BARS);}else{setRight(C.length-1+RIGHT_GAP_BARS);saveViewport();}setRight(right)}ask();}
-function canReuseVegasEmaCandles(a,allowLatestOpenChange=false){return overlay.canReuseCandles(a,allowLatestOpenChange)}
 function setVegasEmaCandles(a,values=null,preserveExisting=false){overlay.setCandles(a,values,preserveExisting)}
 function setVegasEmaValues(values){overlay.setEmaValues(values)}
 function setHistoryStatus(symbol,count,complete,state,error,timeframe="4H"){
@@ -58,5 +57,5 @@ function setHistoryStatus(symbol,count,complete,state,error,timeframe="4H"){
  if(status==="request-failed")console.warn("[VEGAS V9] "+symbol+" history request failed; retained "+count+" cached/latest "+timeframe+" candles.",error||"");
 }
 function destroy(){if(destroyed)return;resetInteraction();persistViewport();destroyed=true;if(orientationFrame)cancelAnimationFrame(orientationFrame);orientationFrame=0;abort.abort();observer.disconnect();if(raf)cancelAnimationFrame(raf);overlay.destroy();canvas.remove();overlayCanvas.remove();C=[]}
-host.classList.add("is-ready");return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,canReuseVegasEmaCandles,setHistoryStatus,migrateLegacyViewportKey,destroy})
+host.classList.add("is-ready");return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,destroy})
 }

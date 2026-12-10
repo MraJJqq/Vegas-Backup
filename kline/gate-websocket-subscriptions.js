@@ -1,6 +1,6 @@
 const WS_URL="wss://fx-ws.gateio.ws/v4/ws/usdt";
 const CHANNEL="futures.candlesticks";
-const NATIVE_INTERVALS=Object.freeze([["1h","1H"],["4h","4H"],["8h","8H"]]);
+const NATIVE_INTERVALS=Object.freeze([["1h","1H"],["4h","4H"],["8h","8H"],["1d","D"]]);
 export const WS_SUBSCRIBE_ACK_TIMEOUT_MS=15000;
 const RECONNECT_BASE_MS=1000,RECONNECT_MAX_MS=30000;
 export function websocketReconnectDelay(attempt){return Math.min(RECONNECT_MAX_MS,RECONNECT_BASE_MS*2**Math.min(5,Math.max(0,Number(attempt)||0)));}
@@ -27,7 +27,7 @@ export function createGateWebSocketSubscriptions({
  const plan=buildGateSubscriptionPlan(instruments),byKey=new Map(plan.map(item=>[item.interval+"|"+item.contract,item]));
  let socket=null,started=false,destroyed=false,attempt=0,nextId=1,lastPongAt=0,connectedAt=0;
  let reconnectTimer=0,pingTimer=0,watchdogTimer=0,ackTimer=0,sendTimer=0;
- let pendingAcks=new Map(),acknowledged=0,connectionGeneration=0;
+ let pendingAcks=new Map(),acknowledged=0,connectionGeneration=0,hasReachedReady=false;
  function clearTimers(){
   if(reconnectTimer)clearTimeoutImpl(reconnectTimer);
   if(ackTimer)clearTimeoutImpl(ackTimer);
@@ -89,7 +89,8 @@ export function createGateWebSocketSubscriptions({
     if(acknowledged===plan.length&&pendingAcks.size===0){
      if(ackTimer){clearTimeoutImpl(ackTimer);ackTimer=0}
      onState({status:"websocket-subscriptions-ready",subscriptions:acknowledged,total:plan.length});
-     onResync();
+     const reconnected=hasReachedReady;hasReachedReady=true;
+     if(reconnected)onResync({reconnected:true});
     }
     return;
    }

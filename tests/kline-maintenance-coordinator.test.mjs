@@ -124,6 +124,6 @@ test("maintenance result counts per-series update and backfill failures",async()
   const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
   const result=await coordinator.run("open");
   assert.deepEqual(result.failures,{inventory:0,update:2,backfill:3});
-  assert.equal(result.failed,5);
+  assert.equal(result.failed,5,"resolved patrols with per-series failures must not be reported as successful");
   coordinator.destroy();
 });
