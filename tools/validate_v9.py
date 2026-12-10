@@ -225,7 +225,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v9-subscription-backfill-only-20261210-3"
+CONTROLLER_SYNC_VERSION = "v9-ema-synchronized-render-20261210-1"
 APP_UPDATE_VERSION = "v9-20261210-08"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
@@ -261,8 +261,12 @@ websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(en
 if '["1d","D"]' not in websocket_source or "websocket-hourly-daily-aggregation" in controller:
     fail("native D must subscribe to Gate 1d and must never be synthesized from 1H updates")
 selection_source = controller[controller.find("async function select(nextSymbol,nextContract,tf=timeframe){"):]
-if "const cached=await read(key)" not in selection_source or selection_source.find("const cached=await read(key)") > selection_source.find("render([],token,tf,null,false,false)"):
-    fail("K-line selection must read the selected durable cache before clearing the previous display")
+paired_cache_read = "const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])"
+paired_cache_paint = "render(candles,token,tf,displayEma,false,false)"
+if paired_cache_read not in selection_source or selection_source.find(paired_cache_read) > selection_source.find(paired_cache_paint):
+    fail("K-line selection must pair the selected durable K-line and EMA caches before the first display")
+if "cachedEmaPromise.then(" in selection_source:
+    fail("EMA cache must not paint independently ahead of its matching K-line snapshot")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
 pause_controller = (ROOT / "modules/kline-rotation-pause.js").read_text(encoding="utf-8")
