@@ -178,22 +178,27 @@ async function removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes){
  return removed;
 }
 async function removeUnpairedTwoHourRows(marketDB,key,validTimes){return withKlineSeriesLock(key,()=>removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes))}
-async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,forceCheck=false){
+async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,forceCheck=false,canContinue=()=>true){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
+  if(!canContinue())return;
   try{
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
   const [oneMeta,twoMeta]=await Promise.all([readOne(marketDB,META,oneKey),readOne(marketDB,META,twoKey)]);
+  if(!canContinue())return;
   // Fingerprint current persisted 1H OHLCV rows; unchanged source means the 2H comparison remains valid.
   const oneRaw=await readAll(marketDB,ROWS,"series",oneKey);
+  if(!canContinue())return;
   const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H");
   const sourceFingerprint=fingerprintRows(hourly),sourceFingerprintCount=hourly.length,oneTask=await readOne(backDB,TASKS,oneKey);
+  if(!canContinue())return;
   const oneHourSourceVerified=oneTask?.status==="completed"&&oneMeta?.historyComplete===true&&oneMeta?.historyBoundaryReached===true&&
    oneMeta.latestGapStatus==="clear"&&isVerifiedHistoryBoundary(oneMeta,oneKey,hourly,"1H")&&
    oneMeta.candleCount===hourly.length&&oneMeta.oldestTimestamp===(hourly[0]?.t??null)&&
    oneMeta.newestTimestamp===(hourly.at(-1)?.t??null)&&hourly.length>0&&
    hourly.at(-1).t>=expectedLatestCandleTimestamp("1H")&&findCandleGaps(hourly,"1H").length===0;
   const twoRaw=await readAll(marketDB,ROWS,"series",twoKey);
+  if(!canContinue())return;
   let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
   const twoFingerprint=fingerprintRows(actual),twoFingerprintCount=actual.length;
   if(oneHourSourceVerified&&twoMeta?.twoHourSourceVerified===true&&shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,twoFingerprint,twoFingerprintCount,forceCheck)){
@@ -205,33 +210,50 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   let byTime=new Map(actual.map(row=>[row.t,row]));
   const corrections=expected.filter(row=>!sameOHLCV(byTime.get(row.t),row));
   if(oneHourSourceVerified&&expected.length&&corrections.length){
+   if(!canContinue())return;
    await stageAndMerge(backDB,marketDB,twoKey,"2H",corrections,{latestGapStatus:"pending",requestStatus:"two-hour-source-correction"},true);
+   if(!canContinue())return;
   }
-  if(oneHourSourceVerified&&expected.length)removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
+  if(oneHourSourceVerified&&expected.length){
+   if(!canContinue())return;
+   removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
+   if(!canContinue())return;
+  }
   if(corrections.length||removedUnpairedRows){
+   if(!canContinue())return;
    const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:removedUnpairedRows?"two-hour-unpaired-cleanup":"two-hour-source-correction"});
+   if(!canContinue())return;
    if(handoff?.emaUpdated===false)throw new Error("2H EMA cache failed verification after source correction");
   }
   const persisted=await readAll(marketDB,ROWS,"series",twoKey);
+  if(!canContinue())return;
   actual=normalize(persisted.map(({id,series,...row})=>row),"2H");byTime=new Map(actual.map(row=>[row.t,row]));
   let missingOrExtra=0,mismatches=0,checked=0;
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}checked++;if(!sameOHLCV(found,row))mismatches++}
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
   if(verified){
+   if(!canContinue())return;
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount,twoHourDataFingerprint:fingerprintRows(actual),twoHourDataFingerprintCount:actual.length,twoHourSourceVerified:true});
+   if(!canContinue())return;
   }
   const task=await readOne(backDB,TASKS,twoKey);
+  if(!canContinue())return;
   if(!verified){
    const sourceIncomplete=!oneHourSourceVerified||!expected.length,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
    const message=sourceIncomplete?"2H verification deferred: complete 1H source is not yet available":"2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;
+   if(!canContinue())return;
    await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:sourceIncomplete?"pending":"failed",historyCursor:task?.historyCursor??null,attempt,nextRetryAt:Date.now()+retryDelay(Math.max(0,attempt)),lastError:message,updatedAt:Date.now()});
+   if(!canContinue())return;
    if(!sourceIncomplete)failed.push(twoKey);
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",twoHourSourceVerified:false,requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
+   if(!canContinue())return;
   }
   emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
   }catch(error){
+   if(!canContinue())return;
    const twoKey=keyOf(contract,"2H"),message=String(error?.message||error),task=await readOne(backDB,TASKS,twoKey).catch(()=>null),attempt=(task?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
+   if(!canContinue())return;
    failed.push(twoKey);
    await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()}).catch(()=>{});
    emit({status:"backfill-two-hour-source-check-failed",contract,key:twoKey,error:message});
@@ -258,20 +280,36 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
  return isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?proof.oldestTimestamp:null,status:meta?.historyBoundaryStatus});
 }
-function hasVerifiedCompletedHistory(task,meta,key,tf){
- return task?.status==="completed"&&task.result?.boundaryReached===true&&
+export function hasVerifiedCompletedHistory(task,meta,key,tf,rawRows){
+ if(!Array.isArray(rawRows))return false;
+ const rows=normalize(rawRows.map(({id,series,...row})=>row),tf);
+ const rawRowsValid=rawRows.length===rows.length&&rawRows.every(row=>
+  row?.id===key+"|"+Number(row?.t)&&row?.series===key&&isValidCandle(row,tf));
+ return task?.status==="completed"&&task.result?.boundaryReached===true&&rawRowsValid&&rows.length>0&&
   meta?.historyBoundaryReached===true&&meta.historyComplete===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
   meta.requestStatus!=="cache-integrity-mismatch"&&meta.latestGapStatus==="clear"&&
   meta.cacheIntegrityStatus==="verified"&&meta.structureVerified===true&&
   Number.isFinite(meta.newestTimestamp)&&meta.newestTimestamp>=expectedLatestCandleTimestamp(tf)&&
-  Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
-  Number.isFinite(meta.oldestTimestamp)&&Number.isFinite(meta.newestTimestamp)&&
+  meta.candleCount===rows.length&&meta.oldestTimestamp===rows[0].t&&meta.newestTimestamp===rows.at(-1).t&&
+  findCandleGaps(rows,tf).length===0&&
   meta.historyBoundaryProof?.oldestTimestamp===meta.oldestTimestamp&&
-  isVerifiedHistoryBoundary(meta,key,null,tf);
-}
+  isVerifiedHistoryBoundary(meta,key,rows,tf);
+ }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
+ const LIFECYCLE_KEY="vegas-v9-backfill-lifecycle-v2";
+ let resumeWindow=null;
+ function readLifecycleMarker(){try{const value=JSON.parse(localStorage.getItem(LIFECYCLE_KEY)||"null");return value&&(Number.isFinite(value.backgroundAt)||Number.isFinite(value.completedThrough))?value:null}catch(_){return null}}
+ function writeLifecycleMarker(value){try{localStorage.setItem(LIFECYCLE_KEY,JSON.stringify(value));return true}catch(_){return false}}
+ function hasMissingCandlesInWindow(rawRows,tf,fromMs,toMs){
+  if(!Number.isFinite(fromMs)||!Number.isFinite(toMs)||toMs<=fromMs)return false;
+  const rows=normalize((rawRows||[]).map(({id,series,...row})=>row),tf),present=new Set(rows.map(row=>row.t));
+  const step=STEP[tf],off=offset(tf),first=Math.max(off,Math.floor((Math.floor(fromMs/1000)-off)/step)*step+off-step);
+  const last=expectedLatestCandleTimestamp(tf,toMs);
+  for(let timestamp=first;timestamp<=last;timestamp+=step)if(!present.has(timestamp))return true;
+  return false;
+ }
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -480,7 +518,20 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
 
  async function start(reason="scheduled",targetKey=null){
   if(!canSchedule()||running)return runPromise;
-  
+  // A fresh page load is also a foreground return. Reuse the persisted
+  // background timestamp so reload/reopen follows the same bounded-window path.
+  if(reason==="open"){
+   const marker=readLifecycleMarker(),now=Date.now();
+   if(marker){
+    if(Number.isFinite(marker.backgroundAt)){
+     resumeWindow={backgroundAt:marker.backgroundAt,from:marker.backgroundAt,to:now};
+     writeLifecycleMarker({...marker,foregroundAt:now});
+    }else resumeWindow=null;
+    // A completed lifecycle marker means this is a routine reopen, not a
+    // first-install inventory pass.
+    reason="resume";
+   }
+  }
   paused=false;leaseLost=false;running=true;abort=new AbortController();
   runPromise=(async()=>{
    let backDB,marketDB,lease=false;try{
@@ -492,9 +543,31 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     const old=new Map(existing.map(t=>[t.id,t])),selectedPlan=[];
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
-     const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
-     if(!fullInventoryPass&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe)){
+     const prev=old.get(task.key);
+     const meta=await readOne(marketDB,META,task.key);
+     // Completed series are judged from the shared cache, not by blindly
+     // inventorying Gate history on startup. Explicit integrity/manual repair
+     // bypasses this skip only for its selected target series.
+     const explicitTargetRepair=(reason==="integrity-mismatch"||reason==="manual-refresh")&&(!targetKey||task.key===targetKey);
+     let localRows=null,localCacheReadFailed=false,resumeWindowHasGap=false;
+     if(reason==="resume"&&prev?.status==="completed"){
+      try{
+       localRows=await readAll(marketDB,ROWS,"series",task.key);
+       resumeWindowHasGap=!!resumeWindow&&hasMissingCandlesInWindow(localRows,task.timeframe,resumeWindow.from,resumeWindow.to);
+      }catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
+      if(!resumeWindowHasGap&&!localCacheReadFailed){
+       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:resumeWindow?"background-window-cache-complete":"no-persisted-background-window"});
+       continue;
+      }
+      if(resumeWindowHasGap)emit({status:"backfill-series-window-gap-detected",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,from:resumeWindow.from,to:resumeWindow.to});
+     }
+     // Completion metadata alone must never hide a missing candle. A read
+     // fault is isolated to that series and reaches the normal repair worker.
+     if(prev?.status==="completed"&&!localRows&&!localCacheReadFailed){
+      try{localRows=await readAll(marketDB,ROWS,"series",task.key)}
+      catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
+     }
+     if(!localCacheReadFailed&&!(reason==="resume"&&resumeWindowHasGap)&&!explicitTargetRepair&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
@@ -545,10 +618,16 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     emit({status:"backfill-started",total:selectedPlan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
     const sourcePlan=selectedPlan.filter(task=>task.timeframe==="1H"||task.timeframe==="2H");
-    if(canWork()&&sourcePlan.length)await verifyTwoHourSources(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch");
+    if(canWork()&&sourcePlan.length)await verifyTwoHourSources(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork);
     const summary={total:selectedPlan.length,failed:failed.length,failedKeys:[...failed],interrupted:!canWork()};
     emit({status:"backfill-finished",...summary});
-    
+    if(reason==="resume"&&resumeWindow&&!summary.failed&&!summary.interrupted){
+     const marker=readLifecycleMarker();
+     if(marker&&marker.backgroundAt===resumeWindow.backgroundAt){
+      writeLifecycleMarker({...marker,completedThrough:resumeWindow.to,backgroundAt:null});
+     }
+     resumeWindow=null;
+    }
     if(canWork())engineAttempt=0;
     if(canWork()){
       const currentTasks=await readAll(backDB,TASKS,null);
@@ -571,11 +650,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){
+ function requestRepair(reason="scheduled",targetKey=null){
   if(!canSchedule())return runPromise;
   if(running){
-   if(reason==="integrity-mismatch"||reason==="websocket-reconnect"||reason==="manual-refresh"){
-    const priority=value=>value==="integrity-mismatch"?3:value==="websocket-reconnect"?2:1;
+   if(reason==="integrity-mismatch"||reason==="manual-refresh"){
+    const priority=value=>value==="integrity-mismatch"?2:1;
     if(!rerunRequested){rerunRequested=true;rerunReason=reason;rerunTargetKey=targetKey}
     else{
      if(priority(reason)>priority(rerunReason))rerunReason=reason;
@@ -590,11 +669,28 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
    const statusCounts={pending:0,running:0,completed:0,failed:0};for(const task of tasks)statusCounts[task.status]=(statusCounts[task.status]||0)+1;
-   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
+   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,lifecycleMarker:readLifecycleMarker(),activeResumeWindow:resumeWindow?{...resumeWindow}:null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
- function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
- function resume(){if(stopped||isHidden())return Promise.resolve(false);paused=false;if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);return start("resume")}
+ function suspend(){
+  if(stopped||paused)return;
+  paused=true;
+  const now=Date.now(),marker=readLifecycleMarker()||{};
+  // If an earlier resume was interrupted, retain its original start so the
+  // next foreground pass cannot lose an older unfilled interval.
+  const backgroundAt=Number.isFinite(marker.backgroundAt)?marker.backgroundAt:now;
+  writeLifecycleMarker({...marker,backgroundAt,backgroundRecordedAt:now});
+  abort?.abort("page-hidden");clearRetry();
+ }
+ function resume(){
+  if(stopped||isHidden())return Promise.resolve(false);
+  const marker=readLifecycleMarker(),now=Date.now();
+  resumeWindow=marker&&Number.isFinite(marker.backgroundAt)?{backgroundAt:marker.backgroundAt,from:marker.backgroundAt,to:now}:null;
+  if(resumeWindow)writeLifecycleMarker({...marker,foregroundAt:now});
+  paused=false;
+  if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);
+  return start("resume");
+ }
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
- return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
+ return Object.freeze({start,requestRepair,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped,retryPending:!!retryTimer||retryAt>0,retryAt})}});
 }

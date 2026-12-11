@@ -3,10 +3,40 @@
  * Release metadata is always fetched from the network. App data and UI state
  * are not touched by this updater.
  */
-const BUILD_RELEASE = "v9-20261210-08";
+const BUILD_RELEASE = "v9-20261211-04";
 const BASE_URL = new URL("./", import.meta.url);
 const RELOAD_KEY = "vegas-v9-update-reload:";
 let checking = false;
+let pendingRelease = "";
+let reloadWatch = 0;
+let reloading = false;
+
+function tryReloadWhenIdle() {
+  if (!pendingRelease || reloading || document.visibilityState === "hidden") return;
+  let state = null;
+  try { state = window.V9Kline?.maintenanceState || null; } catch (_) {}
+  // Unknown state is not permission to reload: wait until the runtime publishes it.
+  if (!state || state.known !== true) return;
+  if (state.backfillRunning || state.backfillRetryPending || state.maintenanceRunning ||
+      state.maintenancePending || state.backfillPaused || state.maintenanceSuspended || state.destroyed) return;
+
+  const latest = pendingRelease;
+  try {
+    sessionStorage.setItem(RELOAD_KEY + latest, "1");
+  } catch (_) {}
+  pendingRelease = "";
+  reloading = true;
+  if (reloadWatch) clearInterval(reloadWatch);
+  reloadWatch = 0;
+  location.reload();
+}
+
+function deferReloadUntilIdle(latest) {
+  if (pendingRelease && pendingRelease !== latest) return;
+  pendingRelease = latest;
+  tryReloadWhenIdle();
+  if (!reloading && !reloadWatch) reloadWatch = setInterval(tryReloadWhenIdle, 1000);
+}
 
 async function checkRelease() {
   try {
@@ -24,8 +54,7 @@ async function checkRelease() {
     let alreadyReloaded = false;
     try { alreadyReloaded = sessionStorage.getItem(RELOAD_KEY + latest) === "1"; } catch (_) {}
     if (alreadyReloaded) return;
-    try { sessionStorage.setItem(RELOAD_KEY + latest, "1"); } catch (_) {}
-    location.reload();
+    deferReloadUntilIdle(latest);
   } catch (error) {
     console.warn("[VEGAS V9 update] release check deferred", error);
   }
@@ -51,6 +80,7 @@ async function refreshCheck() {
   try {
     await registerWorker();
     await checkRelease();
+    tryReloadWhenIdle();
   } finally {
     checking = false;
   }
@@ -58,6 +88,12 @@ async function refreshCheck() {
 
 void refreshCheck();
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void refreshCheck();
+  if (document.visibilityState === "visible") {
+    void refreshCheck();
+    tryReloadWhenIdle();
+  }
 });
-window.addEventListener("pageshow", () => void refreshCheck());
+window.addEventListener("pageshow", () => {
+  void refreshCheck();
+  tryReloadWhenIdle();
+});

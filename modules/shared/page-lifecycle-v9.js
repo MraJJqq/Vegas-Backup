@@ -51,6 +51,11 @@ export function createPageLifecycle({
   windowRef.addEventListener("pagehide", onPageHide, { passive: true });
   windowRef.addEventListener("pageshow", onPageShow, { passive: true });
 
+  // The page may already be hidden before this lifecycle manager is mounted.
+  // No visibilitychange event is guaranteed for that initial state, so apply
+  // the suspend transition immediately instead of leaving engines running.
+  if (suspended) onSuspend();
+
   return Object.freeze({
     isSuspended,
     destroy() {

@@ -183,9 +183,9 @@ if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill" in runtim
         'function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run("open")}' not in runtime or
         "void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance()" not in runtime or
         "void maintenance.resume()" not in runtime or
-        'maintenance?.run("websocket-reconnect")' not in runtime or
+        'maintenance?.run("websocket-reconnect")' in runtime or
         "refreshCardQuotes();runKlineMaintenance()" in runtime):
-    fail("runtime must coordinate startup, resume and reconnect inventory through the independent backfill engine without a periodic K-line patrol")
+    fail("runtime must coordinate startup and resume through the independent backfill engine; WebSocket reconnect must not trigger historical backfill")
 if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
     fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
@@ -226,7 +226,7 @@ STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
 CONTROLLER_SYNC_VERSION = "v9-ema-synchronized-render-20261210-1"
-APP_UPDATE_VERSION = "v9-20261210-08"
+APP_UPDATE_VERSION = "v9-20261211-04"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}

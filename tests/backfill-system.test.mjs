@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, fetchRange, hasVerifiedCompletedHistory, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js";
 import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 test("2H source verification is reused only while both 1H and 2H fingerprints are unchanged",()=>{
@@ -202,7 +203,7 @@ test("backfill exposes only the independent historical lifecycle", () => {
 });
 
 // CI-only branch snapshot: validate the same main-branch repair tree.
-test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
+test("independent backfill repairs incomplete periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
  let historical4hPageSent=false,latestRequests=0;
@@ -280,9 +281,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine startup must not repeat the explicit full-history audit");
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle");
   const restartSkipped=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-scan-skipped").map(x=>x.timeframe));
-  assert.equal(restartSkipped.size,0,"startup must inventory all completed series locally rather than trusting stale completion markers");
+  assert.equal(restartSkipped.size,5,"startup must trust verified shared-cache history and skip all five complete series");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
-  assert.equal(restartScanned.size,5,"startup must recheck all five timeframe series for local gaps and stale tails");
+  assert.equal(restartScanned.size,0,"a stale metadata update time alone must not trigger another Gate history scan");
   const delayedCleanup=updated.slice(callbacksAfterFirstRun);
   assert.ok(delayedCleanup.length<=1&&delayedCleanup.every(item=>item.reason==="two-hour-unpaired-cleanup"),
     "only a final 2H orphan-row cleanup may be emitted when the 1H boundary becomes verifiable: "+JSON.stringify(delayedCleanup));
@@ -295,9 +296,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   system.suspend();
   await system.resume();
   const resumedSkips=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-scan-skipped").map(event=>event.timeframe));
-  assert.equal(resumedSkips.size,0,"page resume must inventory every completed series for local gaps and stale tails");
+  assert.equal(resumedSkips.size,5,"page resume must preserve completed series without rebuilding their history tasks");
   const resumedScanned=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-completed"||(event.status==="backfill-series-failed"&&event.retryPending===true)).map(event=>event.timeframe));
-  assert.equal(resumedScanned.size,5,"page resume must recheck all five timeframe series locally");
+  assert.equal(resumedScanned.size,0,"page resume must not restart completed history scans");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine resume must not repeat the explicit full-history audit");
   await system.start();
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine retries must not repeat the explicit full-history audit");
@@ -363,6 +364,8 @@ test("engine startup failure is retried after IndexedDB becomes available", asyn
  try{
   await system.start();
   assert.ok(retry,"engine failure must schedule an automatic retry");
+  assert.equal(system.state.retryPending,true,"the updater-facing state must report a scheduled retry as active work");
+  assert.ok(system.state.retryAt>Date.now(),"the updater-facing state must expose the scheduled retry deadline");
   indexedDB.open=originalOpen;
   globalThis.setTimeout=originalSetTimeout;
   retry();
@@ -617,4 +620,44 @@ test("backfill scan returns an explicit zero-failure summary",async()=>{
   assert.deepEqual(result,{total:0,failed:0,failedKeys:[],interrupted:false});
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===0&&event.failed===0));
  }finally{system.destroy()}
+});
+
+ 
+test("completed backfill proof is never trusted when local cache rows contain a gap",()=>{
+ const key="gate-usdt:SIM_USDT:1H",now=Date.now(),step=hour,oldest=expectedLatestCandleTimestamp("1H",now)-2*step;
+ const rows=[0,2].map(index=>({id:key+"|"+(oldest+index*step),series:key,t:oldest+index*step,o:100,h:103,l:99,c:101,v:5}));
+ const proof={version:2,seriesKey:key,timeframe:"1H",oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:now-60000,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:oldest-200,to:oldest-1},{from:oldest-400,to:oldest-201}],emptyWindows:2};
+ const meta={historyBoundaryReached:true,historyComplete:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",cacheIntegrityStatus:"verified",structureVerified:true,candleCount:2,oldestTimestamp:oldest,newestTimestamp:oldest+2*step};
+ const task={status:"completed",result:{boundaryReached:true}};
+ assert.equal(hasVerifiedCompletedHistory(task,meta,key,"1H",rows),false,"a completed marker cannot conceal an internal missing candle");
+ const completeRows=[0,1,2].map(index=>({id:key+"|"+(oldest+index*step),series:key,t:oldest+index*step,o:100,h:103,l:99,c:101,v:5}));
+ assert.equal(hasVerifiedCompletedHistory(task,{...meta,candleCount:3},key,"1H",completeRows),true,"a structurally complete local series may reuse its verified history proof");
+});
+
+test("maintenance resumes live K-line independently of a pending backfill cycle",async()=>{
+ let releaseBackfill,controllerResumed=false,backfillResumeCalled=false;
+ const pendingBackfill=new Promise(resolve=>{releaseBackfill=resolve});
+ const controller={resume:()=>{controllerResumed=true;return Promise.resolve(true)},suspend(){},destroy(){}};
+ const backfill={resume:()=>{backfillResumeCalled=true;return pendingBackfill},requestFullScan:()=>Promise.resolve({failed:0}),suspend(){},destroy(){}};
+ const coordinator=createKlineMaintenanceCoordinator({controller,backfill,isHidden:()=>false});
+ const initial=coordinator.run("open");
+ await Promise.resolve();
+ const resumed=coordinator.resume();
+ await Promise.resolve();
+ assert.equal(controllerResumed,true,"live K-line controller resumes without waiting for historical backfill");
+ releaseBackfill({failed:0});
+ await Promise.all([initial,resumed]);
+ assert.equal(backfillResumeCalled,true);
+ coordinator.destroy();
+});
+ 
+test("live controller resume errors are surfaced without cancelling backfill",async()=>{
+ let backfillCalled=false;
+ const expectedError=new Error("live resume failed");
+ const controller={resume:()=>Promise.reject(expectedError),suspend(){},destroy(){}};
+ const backfill={resume:async()=>{backfillCalled=true;return {failed:0}},requestFullScan:async()=>({failed:0}),suspend(){},destroy(){}};
+ const coordinator=createKlineMaintenanceCoordinator({controller,backfill,isHidden:()=>false});
+ await assert.rejects(coordinator.resume(),error=>error===expectedError);
+ assert.equal(backfillCalled,true,"backfill continues independently even when live resume fails");
+ coordinator.destroy();
 });

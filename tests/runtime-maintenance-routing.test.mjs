@@ -5,19 +5,13 @@ import {readFile} from "node:fs/promises";
 const runtime = await readFile(new URL("../modules/v9-runtime.js", import.meta.url), "utf8");
 const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
 
-test("page resume runs one maintenance scan and suppresses its matching websocket resync", () => {
-  assert.match(runtime, /let backfill=null,maintenance=null,subscriptionManager=null,suppressResumeResync=false;/);
+test("page resume restores live updates and runs the lifecycle backfill once without reconnect routing", () => {
+  assert.match(runtime, /let backfill=null,maintenance=null,subscriptionManager=null;/);
   const resume = runtime.match(/function resumeRuntime\(\)\{[^}]*\}/)?.[0] || "";
   assert.ok(resume, "runtime resume handler must remain explicit");
-  assert.ok(resume.indexOf("suppressResumeResync=true") < resume.indexOf("maintenance.resume()"));
   assert.ok(resume.indexOf("maintenance.resume()") < resume.indexOf("subscriptionManager?.resume()"));
-
-  const resyncStart = runtime.indexOf("onResync:");
-  const resyncEnd = runtime.indexOf(",onState:", resyncStart);
-  const resync = runtime.slice(resyncStart, resyncEnd);
-  assert.ok(resyncStart >= 0 && resyncEnd > resyncStart, "websocket resync handler must remain explicit");
-  assert.match(resync, /if\(suppressResumeResync\)\{suppressResumeResync=false;return;\}/);
-  assert.match(resync, /maintenance\?\.run\("websocket-reconnect"\)/);
+  assert.doesNotMatch(runtime, /suppressResumeResync|websocket-reconnect|onResync:/,
+    "WebSocket reconnect must not launch a second historical backfill path");
 });
 
 test("EMA cache failures do not trigger K-line history scans", () => {

@@ -253,7 +253,8 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
   assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
   assert.match(runtime, /if\(symbolChanged\)sendLogoSymbol\(next\.symbolIndex\)/);
-  assert.match(runtime, /void controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
+  assert.match(runtime, /const selectionReady=[\s\S]*?controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
+  assert.match(runtime, /Promise\.resolve\(selectionReady\)[\s\S]*?app\.classList\.remove\("is-symbol-transitioning"\)/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(timeframe, /VEGAS_TIMEFRAME_CHANGE/);
@@ -268,13 +269,13 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("WebSocket reconnect delegates gap recovery to the backfill queue only after the first ready connection", async () => {
+test("WebSocket reconnect restores subscriptions without triggering historical backfill", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
   assert.match(manager,/if\(reconnected\)onResync\(\{reconnected:true\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(!reconnected\|\|destroyed\|\|isRuntimeHidden\(\)\)return;if\(suppressResumeResync\)\{suppressResumeResync=false;return;\}void maintenance\?\.run\("websocket-reconnect"\)\}/);
+  assert.doesNotMatch(runtime,/websocket-reconnect|onResync:/, "WebSocket reconnect must not trigger historical backfill");
   assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
@@ -460,7 +461,7 @@ test("cache integrity mismatches request targeted serialized history repair", as
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"/);
   assert.doesNotMatch(runtime, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
   assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\("open"\)/);
-  assert.match(backfill, /function requestFullScan\(reason="scheduled",targetKey=null\)[\s\S]*?reason==="integrity-mismatch"\|\|reason==="websocket-reconnect"\|\|reason==="manual-refresh"/);
+  assert.match(backfill, /function requestRepair\(reason="scheduled",targetKey=null\)[\s\S]*?reason==="integrity-mismatch"\|\|reason==="manual-refresh"/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{const rerunKey=rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunReason="manual-refresh";queueMicrotask/);
 });
  
@@ -468,7 +469,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-08/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261211-04/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
@@ -500,8 +501,16 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(backfill,/meta\.cacheIntegrityStatus==="verified"&&meta\.structureVerified===true/);
   assert.match(backfill,/meta\.newestTimestamp>=expectedLatestCandleTimestamp\(tf\)/,
     "a completed-history task with a stale latest candle must be rechecked by backfill");
-  assert.match(backfill,/const fullInventoryPass=reason==="open"\|\|reason==="resume"\|\|reason==="websocket-reconnect"\|\|reason==="integrity-mismatch"\|\|reason==="manual-refresh"/,
-    "startup, resume and reconnect must inventory every symbol/timeframe for missing ranges");
+  assert.doesNotMatch(backfill,/fullInventoryPass/, "startup and resume must not force an all-series inventory");
+  assert.match(backfill,/const explicitTargetRepair=\(reason==="integrity-mismatch"\|\|reason==="manual-refresh"\)/,
+    "explicit repair may bypass verified-history skipping only for its target series");
+  assert.match(backfill,/reason==="resume"&&prev\?\.status==="completed"/,
+    "resume must preserve completed history tasks and only continue unfinished work");
+  assert.match(backfill,/const sourcePlan=selectedPlan\.filter\(task=>task\.timeframe==="1H"\|\|task\.timeframe==="2H"\)/,
+    "resume must verify 2H sources only for series selected by the timestamp-window gap scan");
+  assert.match(backfill,/async function verifyTwoHourSources\([\s\S]*?canContinue=\(\)=>true/);
+  assert.match(backfill,/verifyTwoHourSources\(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork\)/,
+    "2H source verification must stop when the page becomes hidden");
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
   assert.match(controller,/if\(tf==="D"\)[\s\S]*?refreshNativeDaily\(nextContract\)/);
@@ -510,7 +519,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(manager,/buildGateSubscriptionPlan/);
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
-  assert.match(runtime,/maintenance\?\.run\("websocket-reconnect"\)/);
+  assert.doesNotMatch(runtime,/websocket-reconnect/);
   assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit;/);
   assert.doesNotMatch(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(controller,/async function queueEmaRepair\(key,error\)/);
@@ -520,8 +529,8 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   const maintenance=await source("kline/maintenance-coordinator.js");
   assert.doesNotMatch(maintenance,/controller\.refreshAll|createLocalInventory/,
     "maintenance coordination must not launch an independent latest-data patrol");
-  assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\|\|undefined\)/);
-  assert.match(maintenance,/reason==="websocket-reconnect"/);
+  assert.match(maintenance,/backfill\.requestRepair\(reason,targetKey\|\|undefined\)/);
+  assert.doesNotMatch(maintenance,/websocket-reconnect/);
   assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
   assert.match(runtime,/maintenance\.run\("manual-refresh","gate-usdt:"\+state\.contract\+":"\+state\.timeframe\)/);
   assert.match(runtime,/maintenance\.run\("open"\)/);
