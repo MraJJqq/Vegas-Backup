@@ -4,7 +4,7 @@ import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-ema-stale-while-revalidate-20261210-1";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-ema-synchronized-render-20261210-1";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-cleanup-20261211-02";
+import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-gap-recovery-20261211-01";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-maintenance-cleanup-20261211-02";
 import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v9-gate-ws-native-d-20261210-1";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261207-01";
@@ -95,6 +95,7 @@ function beginTransition(target){
  const next={symbolIndex:target.symbolIndex,timeframe:target.timeframe};
  if(next.symbolIndex===logoIndex&&next.timeframe===timeframe){scheduleSymbolRotation();return;}
  transitionActive=true;activeTarget=next;
+ const previousState={symbolIndex:logoIndex,timeframe};
  const run=++transitionRun;
  if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
  const symbolChanged=next.symbolIndex!==logoIndex,timeframeChanged=next.timeframe!==timeframe;
@@ -120,8 +121,38 @@ function beginTransition(target){
   Promise.resolve(selectionReady).catch(error=>{
    console.warn("[VEGAS V9] viewport selection failed",error);
    return false;
-  }).then(()=>{
+  }).then(selectionApplied=>{
    if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
+   const selected=controller.state;
+   if(selectionApplied!==true||selected.symbol!==item.symbol||selected.contract!==GATE_CONTRACTS[item.symbol]||selected.timeframe!==timeframe){
+    console.warn("[VEGAS V9] viewport selection not committed; restoring the last committed symbol",{
+     expected:{symbol:item.symbol,contract:GATE_CONTRACTS[item.symbol],timeframe},
+     actual:{symbol:selected.symbol,contract:selected.contract,timeframe},
+     selectionApplied
+    });
+    const previousItem=sessionQueue[previousState.symbolIndex];
+    if(!previousItem){transitionActive=false;activeTarget=null;return;}
+    logoIndex=previousState.symbolIndex;
+    timeframe=previousState.timeframe;
+    try{localStorage.setItem(STORAGE,timeframe)}catch(_){}
+    sendLogoState(logoIndex,timeframe);
+    sendTimeframeState(timeframe);
+    drawingTools.setSymbol(previousItem.symbol);
+    Promise.resolve(controller.select(previousItem.symbol,GATE_CONTRACTS[previousItem.symbol],timeframe)).catch(error=>{
+     console.warn("[VEGAS V9] previous viewport restore failed",error);
+     return false;
+    }).then(restored=>{
+     if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
+     const state=controller.state;
+     const restoredOk=restored===true&&state.symbol===previousItem.symbol&&state.contract===GATE_CONTRACTS[previousItem.symbol]&&state.timeframe===timeframe;
+     if(restoredOk)app.classList.remove("is-symbol-transitioning");
+     transitionActive=false;activeTarget=null;
+     const queued=queuedTarget;queuedTarget=null;
+     if(queued&&(queued.symbolIndex!==logoIndex||queued.timeframe!==timeframe))beginTransition(queued);
+     else if(restoredOk&&!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();
+    });
+    return;
+   }
    app.classList.remove("is-symbol-transitioning");
    transitionTimer=setTimeout(()=>{
     transitionTimer=null;

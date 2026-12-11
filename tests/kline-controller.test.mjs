@@ -32,6 +32,28 @@ function wait(promise, timeoutMs = 7000) {
   });
 }
 
+function waitForStore(storeName,key,predicate,timeoutMs=7000){
+  return new Promise((resolve,reject)=>{
+    let settled=false,timer=0;
+    const finish=(error,value)=>{
+      if(settled)return;
+      settled=true;
+      if(timer)clearTimeout(timer);
+      if(error)reject(error);else resolve(value);
+    };
+    const poll=async()=>{
+      if(settled)return;
+      try{
+        const value=await readStore(storeName,key);
+        if(predicate(value)){finish(null,value);return}
+        if(!settled)timer=setTimeout(poll,10);
+      }catch(error){finish(error)}
+    };
+    timer=setTimeout(()=>finish(new Error("Timed out waiting for IndexedDB record: "+storeName+"/"+key)),timeoutMs);
+    void poll();
+  });
+}
+
 async function openTestDB() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("vegas-v9-market-cache", 3);
@@ -594,7 +616,7 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
   try {
     await seedSeries(key,"1H",initial);
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    await wait(new Promise(resolve=>{const poll=()=>readStore("seriesMeta","ema|"+key).then(meta=>meta?.valid?resolve(meta):setTimeout(poll,10));poll()}));
+    await waitForStore("seriesMeta","ema|"+key,meta=>meta?.valid===true);
     let emaMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(emaMeta?.valid, true, "continuous local history must create a valid EMA cache before boundary proof");
     assert.equal((await readSeries("emaRows", key)).length, initial.length);
@@ -851,7 +873,7 @@ test("EMA cache is generated from sufficient continuous local history without bo
   try {
     await seedSeries(key,"1H",rows);
     await controller.select("SIM_EMA_REUSE", contract, "1H");
-    await wait(new Promise(resolve=>{const poll=()=>readStore("seriesMeta","ema|"+key).then(meta=>meta?.valid?resolve(meta):setTimeout(poll,10));poll()}));
+    await waitForStore("seriesMeta","ema|"+key,meta=>meta?.valid===true);
     const meta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(meta?.valid, true, "sufficient continuous IndexedDB history must authorize a provisional EMA cache");
     const historyMeta = await readStore("seriesMeta", key);
@@ -988,7 +1010,7 @@ test("select displays K-line and EMA from one matched cache snapshot", async () 
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
  const body=source.slice(start,end);
  const pairedRead=body.indexOf("const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])");
- const pairedPaint=body.indexOf("render(candles,token,tf,displayEma,false,false)");
+ const pairedPaint=body.indexOf("const displayCommitted=render(candles,token,tf,displayEma,false,false)");
  const backgroundDbWait=body.indexOf("await displayDBPromise");
  assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
  assert.ok(pairedRead>body.indexOf("const cachedEmaPromise="),"both caches must be read in parallel");
@@ -1000,6 +1022,12 @@ test("select displays K-line and EMA from one matched cache snapshot", async () 
   "EMA cache completion must not paint independently ahead of its matching K-line series");
  assert.doesNotMatch(body.slice(0,pairedRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
+ assert.match(body,/return loadedKey===key/,
+  "an empty but committed target snapshot is still a successful selection");
+ assert.match(body,/return render\(candles,token,tf,null,false,false\)&&loadedKey===key/,
+  "cache read failure must commit same-series or volatile fallback rows, never retain another symbol");
+ assert.match(body,/cachedEmaPromise=readEmaDisplayCacheForSelection[\s\S]*?return null;/,
+  "EMA cache failure must not prevent the matching K-line snapshot from being displayed");
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
   "D history must never be synthesized from 1H websocket updates");
 });
@@ -1038,4 +1066,92 @@ test("same-series EMA overlay retains its last good values by timestamp during b
   "an unpaired K-line repaint must clear stale EMA values before painting the new rows");
  assert.doesNotMatch(render[0],/preserveExisting/,
   "the controller must not carry forward EMA values from a different candle snapshot");
+});
+
+
+// UTC+8 2H rule: every even Beijing hour is a candle boundary.
+test("UTC+8 2H boundaries cover all twelve even hours and minute-edge transitions", () => {
+  const day = "2026-12-11";
+  for (let hourOfDay = 0; hourOfDay < 24; hourOfDay += 2) {
+    const label = String(hourOfDay).padStart(2, "0");
+    const start = utc(day + "T" + label + ":00:00+08:00");
+    assert.equal(new Date(start * 1000).toISOString(), new Date(Date.parse(day + "T" + label + ":00:00+08:00")).toISOString());
+    const before = Math.floor((start - 60) / 7200) * 7200;
+    const at = Math.floor(start / 7200) * 7200;
+    const after = Math.floor((start + 60) / 7200) * 7200;
+    assert.equal(at, start, "Beijing " + label + ":00 must start a 2H candle");
+    assert.equal(after, start, "one minute after Beijing " + label + ":00 must remain in the same 2H candle");
+    assert.equal(before, start - 7200, "one minute before Beijing " + label + ":00 must remain in the prior 2H candle");
+  }
+});
+
+test("UTC+8 2H historical aggregation preserves OHLCV and 2H direction across midnight", () => {
+  const starts = [
+    utc("2026-12-10T22:00:00+08:00"),
+    utc("2026-12-11T00:00:00+08:00"),
+    utc("2026-12-11T22:00:00+08:00")
+  ];
+  for (const start of starts) {
+    const rows = [
+      { t: start, o: 100, h: 108, l: 98, c: 105, v: 12 },
+      { t: start + hour, o: 105, h: 110, l: 103, c: 107, v: 18 }
+    ];
+    const [result] = aggregate2H(rows, (start + 7200 + hour) * 1000);
+    assert.ok(result, "complete 1H pair must form one closed 2H candle");
+    assert.deepEqual(
+      { t: result.t, o: result.o, h: result.h, l: result.l, c: result.c, v: result.v },
+      { t: start, o: 100, h: 110, l: 98, c: 107, v: 30 }
+    );
+    assert.equal(result.c >= result.o, true, "2H direction must compare its own close with its own open");
+    assert.ok(Math.abs((result.c - result.o) / result.o * 100 - 7) < 1e-12, "2H percentage must use (2H close - 2H open) / 2H open");
+  }
+});
+
+test("UTC+8 2H historical aggregation rejects either missing 1H leg", () => {
+  const start = utc("2026-12-11T08:00:00+08:00");
+  const first = { t: start, o: 100, h: 105, l: 99, c: 103, v: 4 };
+  const second = { t: start + hour, o: 103, h: 106, l: 101, c: 102, v: 5 };
+  assert.deepEqual(aggregate2H([first], (start + 7200 + hour) * 1000), []);
+  assert.deepEqual(aggregate2H([second], (start + 7200 + hour) * 1000), []);
+  assert.deepEqual(aggregate2H([first, { ...second, t: start + 2 * hour }], (start + 4 * hour) * 1000), []);
+});
+
+test("UTC+8 2H live aggregation transitions from first hour to second hour and next period", () => {
+  const start = utc("2026-12-11T14:00:00+08:00");
+  const first = { t: start, o: 100, h: 104, l: 98, c: 102, v: 7 };
+  const second = { t: start + hour, o: 102, h: 109, l: 101, c: 108, v: 11 };
+  const firstHour = aggregate2HLive([first], (start + 30 * 60) * 1000);
+  assert.equal(firstHour.length, 1);
+  assert.deepEqual({ t: firstHour[0].t, o: firstHour[0].o, h: firstHour[0].h, l: firstHour[0].l, c: firstHour[0].c, v: firstHour[0].v },
+    { t: start, o: 100, h: 104, l: 98, c: 102, v: 7 });
+  const missingSecondHour = aggregate2HLive([first], (start + hour + 30 * 60) * 1000);
+  assert.deepEqual(missingSecondHour, [],
+    "after the odd hour begins, a missing second 1H candle must not produce a stale partial 2H candle");
+  const secondHour = aggregate2HLive([first, second], (start + hour + 30 * 60) * 1000);
+  assert.equal(secondHour.length, 1);
+  assert.deepEqual({ t: secondHour[0].t, o: secondHour[0].o, h: secondHour[0].h, l: secondHour[0].l, c: secondHour[0].c, v: secondHour[0].v },
+    { t: start, o: 100, h: 109, l: 98, c: 108, v: 18 });
+  assert.deepEqual(aggregate2HLive([first, second], (start + 2 * hour) * 1000), [],
+    "at the next even Beijing hour, the previous live pair must no longer be exposed as current");
+});
+
+test("2H cache seed merges rather than overwrites realtime 1H rows received during the async read", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /twoHourHourly=hourlyRows\.slice\(-12\)/,
+    "a realtime cache refresh must not overwrite websocket rows already in memory");
+  assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
+    "the delayed cache seed must merge with the current in-memory realtime 1H rows");
+  const start = utc("2026-12-11T14:00:00+08:00");
+  const realtime = { t: start + hour, o: 102, h: 110, l: 101, c: 109, v: 12, _wsReceivedAt: 1000 };
+  const cached = { t: start + hour, o: 102, h: 108, l: 101, c: 107, v: 9 };
+  const merged = mergeCandleRows([realtime], [cached]);
+  assert.deepEqual(merged, [realtime],
+    "a delayed cache snapshot without a newer source timestamp must not replace the in-flight websocket candle");
+});
+
+test("2H candle view determines body color from the aggregated close and open", async () => {
+  const source = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
+  assert.match(source, /c\.c\s*>=\s*c\.o/);
+  assert.match(source, /#22b07d/);
+  assert.match(source, /#e5484d/);
 });

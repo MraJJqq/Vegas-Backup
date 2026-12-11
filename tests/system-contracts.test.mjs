@@ -255,6 +255,8 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /if\(symbolChanged\)sendLogoSymbol\(next\.symbolIndex\)/);
   assert.match(runtime, /const selectionReady=[\s\S]*?controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
   assert.match(runtime, /Promise\.resolve\(selectionReady\)[\s\S]*?app\.classList\.remove\("is-symbol-transitioning"\)/);
+  assert.match(runtime, /selectionApplied!==true\|\|selected\.symbol!==item\.symbol\|\|selected\.contract!==GATE_CONTRACTS\[item\.symbol\]\|\|selected\.timeframe!==timeframe/,
+    "the incoming viewport must not fade in until the selected symbol, contract and timeframe match");
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(timeframe, /VEGAS_TIMEFRAME_CHANGE/);
