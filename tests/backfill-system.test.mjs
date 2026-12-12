@@ -75,17 +75,23 @@ test("an empty single-candle Gate page is recovered from a wider aligned history
  }finally{globalThis.fetch=oldFetch}
 });
 
-test("sparse historical gap recovery fails closed when Gate cannot supply the candle", async()=>{
+test("sparse recovery continues repairing later gaps when an earlier timestamp is unavailable",async()=>{
  const start=Date.UTC(2026,11,1)/1000,rows=[
   {t:start,o:100,h:103,l:99,c:101,v:5},
-  {t:start+7200,o:102,h:105,l:101,c:103,v:7}
+  {t:start+7200,o:102,h:105,l:101,c:103,v:7},
+  {t:start+14400,o:104,h:107,l:103,c:105,v:9}
  ];
- let attempts=0;
+ const attempts=new Map();
  await assert.rejects(
-  repairSparseRangeGaps(rows,"1H",start,start+7200,async()=>{attempts++;return []}),
+  repairSparseRangeGaps(rows,"1H",start,start+14400,async timestamp=>{
+   attempts.set(timestamp,(attempts.get(timestamp)||0)+1);
+   if(timestamp===start+3600)return [];
+   return [{t:timestamp,o:103,h:106,l:102,c:104,v:8}];
+  }),
   /Gate historical candle unavailable/
  );
- assert.equal(attempts,2,"only two targeted attempts are made after the normal page retries");
+ assert.equal(attempts.get(start+3600),2,"the unavailable timestamp receives two targeted attempts");
+ assert.equal(attempts.get(start+10800),1,"a later missing timestamp is still repaired after the earlier one fails");
 });
 const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
 async function openMarketDB(){
@@ -505,7 +511,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
 });
 
 
-test("failed tasks are attempted on every full scan regardless of retry backoff", async()=>{
+test("failed tasks respect retry backoff unless an explicit repair is requested",async()=>{
  const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
  const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
  await clearMarketSeries(market,[completeKey,deferredKey]);
@@ -523,19 +529,22 @@ test("failed tasks are attempted on every full scan regardless of retry backoff"
  const events=[],requests=[],oldFetch=globalThis.fetch;
  globalThis.fetch=async input=>{requests.push(String(input));return response([])};
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const realNow=Date.now;
  try{
   await system.start();
-  assert.ok(!events.some(event=>event.status==="backfill-series-skipped"),"failed or completed local task state must never bypass a fresh Gate scan");
-  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"),"retry backoff must not suppress an explicit full scan");
-  assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed tasks must retry Gate requests immediately on the new scan");
-  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,4,"four independently fetchable series remain failed; 2H correctly defers until its 1H source is complete");
-  assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
+  assert.ok(events.some(event=>event.status==="backfill-series-retry-deferred"&&event.key===completeKey));
+  assert.ok(events.some(event=>event.status==="backfill-series-retry-deferred"&&event.key===deferredKey));
+  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=8h")),"not-yet-due failed series must not be requested");
+  Date.now=()=>retryAt+1;
+  await system.start();
+  assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed series become eligible when their retry time is reached");
+  assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed when the failed task becomes eligible");
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
   backDB.close();
   assert.equal(task.status,"failed","a Gate request failure must not be mistaken for a completed history scan");
   assert.ok(task.nextRetryAt>Date.now(),"a failed Gate request retains automatic retry scheduling");
- }finally{system.destroy();globalThis.fetch=oldFetch}
+ }finally{Date.now=realNow;system.destroy();globalThis.fetch=oldFetch}
 });
 
 
@@ -571,7 +580,7 @@ test("one local cache read failure is isolated to its series and does not abort 
  globalThis.fetch=async()=>response([]);
  const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
-  await system.start();
+  await system.start("manual-refresh");
   assert.equal(injected,2,"the local cache read fault must be isolated to its series during the direct scan and the independent 2H source audit");
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,0);
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,0);
@@ -599,7 +608,7 @@ test("failed Gate requests reconcile EMA from the persisted partial K-line serie
   onState:event=>events.push(event)
  });
  try{
-  await system.start();
+  await system.start("manual-refresh");
   const failed=events.filter(event=>event.status==="backfill-series-failed"&&!event.retryPending);
   assert.ok(failed.length>=4,"each independently failing Gate worker path must record its transport failure");
   const failureRecoveries=handoffs.filter(item=>item.reason==="backfill-failure-ema-recovery");
