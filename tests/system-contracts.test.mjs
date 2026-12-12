@@ -478,7 +478,9 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"/);
+  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="daily-native-refresh-failed"/);
+  assert.match(runtime, /s\.key\):backfill\?\.requestRepair/);
+  assert.match(await source("kline/gate-kline-controller.js"), /key,status:"websocket-resync-failed"/);
   assert.doesNotMatch(runtime, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
   assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\("open"\)/);
   assert.match(backfill, /function requestRepair\(reason="scheduled",targetKey=null\)[\s\S]*?reason==="integrity-mismatch"\|\|reason==="manual-refresh"/);
