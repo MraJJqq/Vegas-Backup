@@ -21,7 +21,7 @@
 
 ## 数据约束
 
-- Gate USDT永续，16个品种，五个周期：1H、2H、4H、8H、D。
+- Gate USDT永续，15个品种，五个周期：1H、2H、4H、8H、D。
 - 1H、4H、8H使用Gate原生WebSocket实时订阅。
 - D由WebSocket消息触发Gate原生UTC+8日线REST读取。
 - 2H由完整对齐的1H真实K线聚合。
