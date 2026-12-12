@@ -50,12 +50,12 @@ test("timeframe switch preserves a historical time anchor instead of jumping to 
   assert.equal(resolveViewportRight(candles, state, 900), 2.25);
 });
 
-test("catalog contains 16 unique instruments", () => {
-  assert.equal(INSTRUMENTS.length, 16);
-  assert.equal(new Set(INSTRUMENTS.map(item => item.symbol)).size, 16);
+test("catalog contains 15 unique instruments", () => {
+  assert.equal(INSTRUMENTS.length, 15);
+  assert.equal(new Set(INSTRUMENTS.map(item => item.symbol)).size, 15);
 });
 test("instrument categories are explicit and preserve the remaining 12/4 grouping", () => {
-  assert.equal(INSTRUMENTS.filter(item => item.category === "美股巨头").length, 12);
+  assert.equal(INSTRUMENTS.filter(item => item.category === "美股巨头").length, 11);
   assert.equal(INSTRUMENTS.filter(item => item.category === "核心能源").length, 4);
   assert.ok(INSTRUMENTS.every(item => item.category === "美股巨头" || item.category === "核心能源"));
   for (const item of INSTRUMENTS) {
@@ -219,7 +219,7 @@ test("K-line touch gestures retain pan, pinch zoom and host interaction locking"
   assert.match(view, /interaction\("kline-pointer",false\)/);
 });
 
-test("all 16 catalog logos resolve to real local SVG assets", async () => {
+test("all 15 catalog logos resolve to real local SVG assets", async () => {
   for (const item of INSTRUMENTS) {
     assert.ok(item.logo && item.logoGroup, `missing logo mapping for ${item.symbol}`);
     const svg = await source(`assets/logos/${item.logoGroup}/${item.logo}.svg`);
@@ -558,7 +558,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(runtime,/maintenance\.run\("open"\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
-  assert.match(runtime,/if\(INSTRUMENTS\.length!==16/);
+  assert.match(runtime,/if\(INSTRUMENTS\.length!==15/);
 });
 
 test("cross-tab Gate deduplication shares only active requests and never completed responses", async () => {
