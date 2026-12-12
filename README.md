@@ -12,7 +12,7 @@
 
 ## 保留的界面系统
 
-- Logo、背景、22 张行情卡片。
+- Logo、背景、16 张行情卡片。
 - K 线与 EMA 独立绘制层。
 - 周期选择与视窗拖动、缩放、最新端定位和状态恢复。
 - 全屏动态适配、PWA 和 Service Worker。
@@ -21,7 +21,7 @@
 
 ## 数据约束
 
-- Gate USDT永续，22个品种，五个周期：1H、2H、4H、8H、D。
+- Gate USDT永续，16个品种，五个周期：1H、2H、4H、8H、D。
 - 1H、4H、8H使用Gate原生WebSocket实时订阅。
 - D由WebSocket消息触发Gate原生UTC+8日线REST读取。
 - 2H由完整对齐的1H真实K线聚合。
