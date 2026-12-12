@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findRealtimeCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
 const { websocketReconnectDelay } = await import("../kline/gate-websocket-subscriptions.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
@@ -108,6 +108,20 @@ function readStore(storeName, key) {
     };
   });
 }
+
+test("realtime gap detection follows incoming candle boundaries across the full cached series",()=>{
+ const base=utc("2026-11-21T00:00:00Z");
+ const existing=[candle(base),candle(base+hour)];
+ const incoming=[candle(base+3*hour)];
+ assert.deepEqual(findRealtimeCandleGaps(existing,incoming,"1H"),[
+  {from:base+2*hour,to:base+2*hour,missingCount:1,misaligned:false}
+ ]);
+ // A gap unrelated to the newly received boundary is not re-reported on every tick.
+ const oldGap=[candle(base),candle(base+2*hour),candle(base+3*hour)];
+ assert.deepEqual(findRealtimeCandleGaps(oldGap,[candle(base+4*hour)],"1H"),[]);
+ // A batch containing a gap is also detected, even without an earlier cached row.
+ assert.equal(findRealtimeCandleGaps([], [candle(base),candle(base+2*hour)],"1H").length,1);
+});
 
 test("Gate full-history verification outranks stale cache rows but not newer realtime updates",()=>{
  const verified={...candle(3600),_restRequestedAt:1900,_gateHistoryVerifiedAt:2000};
