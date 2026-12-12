@@ -52,6 +52,15 @@ export function findCandleGaps(rows,tf){
  const step=MS[tf]/1000,offset=timeframeOffsetSeconds(tf);if(!step||!Array.isArray(rows))throw new TypeError("Unsupported timeframe or candle rows");
  const gaps=[];for(let i=1;i<rows.length;i++){const previous=rows[i-1].t,current=rows[i].t,delta=current-previous,misaligned=(previous-offset)%step!==0||(current-offset)%step!==0||delta%step!==0;if(delta>step||misaligned)gaps.push({from:previous+step,to:current-step,missingCount:Math.max(0,Math.floor(delta/step)-1),misaligned})}return gaps;
 }
+// Only report gaps whose boundary touches a newly received candle. This avoids
+// rescanning and re-alerting on unrelated historical ranges for every WS tick.
+export function findRealtimeCandleGaps(existingRows,incomingRows,tf){
+ const incoming=normalize(incomingRows,tf),incomingTimes=new Set(incoming.map(row=>row.t));
+ if(!incoming.length)return [];
+ const combined=mergeCandleRows(normalize(existingRows,tf),incoming);
+ const step=MS[tf]/1000;
+ return findCandleGaps(combined,tf).filter(gap=>incomingTimes.has(gap.to+step)||incomingTimes.has(gap.from-step));
+}
 export function expectedLatestCandleTimestamp(tf,now=Date.now(),graceMs=0){
  const stepMs=MS[tf],offsetMs=timeframeOffsetSeconds(tf)*1000;if(!stepMs)throw new TypeError("Unsupported timeframe");
  const bucket=Math.floor((now-offsetMs)/stepMs)*stepMs+offsetMs,withinBucket=now-bucket;
@@ -800,12 +809,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       }
      }
 
-     const latestTwoSnapshot=await read(twoKey),twoHourGaps=findCandleGaps((latestTwoSnapshot?.candles||[]).slice(-4),"2H");
+     const latestTwoSnapshot=await read(twoKey),twoHourGaps=findRealtimeCandleGaps(latestTwoSnapshot?.candles||[],changed,"2H");
      if(twoHourGaps.length){if(!realtimeGapAlerts.has(twoKey)){realtimeGapAlerts.add(twoKey);onState({status:"cache-integrity-mismatch",key:twoKey,contract:sourceContract,timeframe:"2H",gapCount:twoHourGaps.length,gaps:twoHourGaps.slice(0,5),source:"realtime-2h-aggregation-history-check"});}}else realtimeGapAlerts.delete(twoKey);
     }
     const seriesTimeframe=key.slice(key.lastIndexOf(":")+1);
     if(["1H","4H","8H"].includes(seriesTimeframe)&&/websocket|realtime/i.test(String(p.status||""))){
-     const recentGaps=findCandleGaps(snapshot.candles.slice(-4),seriesTimeframe);
+     const recentGaps=findRealtimeCandleGaps(snapshot.candles,p.rows,seriesTimeframe);
      if(recentGaps.length){if(!realtimeGapAlerts.has(key)){realtimeGapAlerts.add(key);onState({status:"cache-integrity-mismatch",key,timeframe:seriesTimeframe,gapCount:recentGaps.length,gaps:recentGaps.slice(0,5),source:"realtime-continuity-check"});}}else realtimeGapAlerts.delete(key);
     }
     onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,
@@ -948,6 +957,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function reconcileBackfillUpdate(nextContract,tf){
   if(!nextContract||!TIMEFRAMES.includes(tf))throw new Error("Invalid backfill cache handoff");
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
+  if(!findCandleGaps(rows,tf).length&&hasLatestCoverage(rows,tf))realtimeGapAlerts.delete(key);
   // EMA handoff requires a contiguous, current local series and independent
   // cache verification. Exchange-boundary completion remains a separate status.
   if(!isEmaLocalSourceReady(snapshot,rows,tf)){
