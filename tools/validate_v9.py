@@ -351,7 +351,7 @@ if "category:index<" in universe_source or "...item,index" not in universe_sourc
 # Guard the 16-symbol local instrument pool.
 catalog = (ROOT / "modules/shared/instrument-catalog.js").read_text(encoding="utf-8")
 catalog_symbols = re.findall(r'\["([A-Z0-9]+)","[A-Z0-9]+USDT"', catalog)
-if len(catalog_symbols) != 16 or len(set(catalog_symbols)) != 22:
+if len(catalog_symbols) != 16 or len(set(catalog_symbols)) != 16:
     fail(f"local instrument catalog must contain exactly 16 unique symbols; found {len(catalog_symbols)}")
 runtime = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
 if "INSTRUMENTS.length!==16" not in runtime:
