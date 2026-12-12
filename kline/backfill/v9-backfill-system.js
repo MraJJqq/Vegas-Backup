@@ -92,24 +92,32 @@ export function shouldRunFullHistoryAudit({forceSourceAudit=false,invalidRowCoun
 export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
  let result=merge(rows);
  if(typeof fetchMissing!=="function")throw new TypeError("Sparse gap recovery requires a Gate fetch function");
- // Recover every missing timestamp in bounded batches. Re-scan after each
- // batch so large gaps cannot be truncated by the sample limit.
+ // A failed timestamp must not prevent later timestamps in the same range
+ // from being repaired. Track attempted timestamps while expanding the
+ // bounded sample window; report unresolved gaps only after all are tried.
+ const attempted=new Set(),unavailable=[];
+ let sampleLimit=20;
  while(true){
-  const missing=findMissingRangeTimestamps(result,tf,from,to,20);
+  const missing=findMissingRangeTimestamps(result,tf,from,to,sampleLimit);
   if(!missing.missingCount)return result;
-  if(!missing.samples.length)throw new Error("Gate sparse recovery made no progress");
-  let batchRecovered=0;
-  for(const timestamp of missing.samples){
-   let recovered=false;
-   for(let attempt=0;attempt<2&&!recovered;attempt++){
-    const patch=await fetchMissing(timestamp);
-    result=merge(result,patch);
-    recovered=result.some(row=>row.t===timestamp);
-   }
-   if(!recovered)throw new Error("Gate historical candle unavailable after targeted retries at "+timestamp);
-   batchRecovered++;
+  const batch=missing.samples.filter(timestamp=>!attempted.has(timestamp));
+  if(!batch.length){
+   if(sampleLimit<missing.missingCount){sampleLimit=Math.min(missing.missingCount,sampleLimit+20);continue}
+   const first=unavailable[0]?.timestamp??missing.samples[0]??"unknown";
+   throw new Error("Gate historical candle unavailable after targeted retries: "+unavailable.length+" unresolved; first timestamp "+first);
   }
-  if(!batchRecovered)throw new Error("Gate sparse recovery made no progress");
+  for(const timestamp of batch){
+   attempted.add(timestamp);
+   let recovered=false,lastError=null;
+   for(let attempt=0;attempt<2&&!recovered;attempt++){
+    try{
+     const patch=await fetchMissing(timestamp);
+     result=merge(result,patch);
+     recovered=result.some(row=>row.t===timestamp);
+    }catch(error){lastError=error}
+   }
+   if(!recovered)unavailable.push({timestamp,error:String(lastError?.message||lastError||"targeted response did not contain requested candle")});
+  }
  }
 }
 export async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
@@ -255,7 +263,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    const twoKey=keyOf(contract,"2H"),message=String(error?.message||error),task=await readOne(backDB,TASKS,twoKey).catch(()=>null),attempt=(task?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
    if(!canContinue())return;
    failed.push(twoKey);
-   await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()}).catch(()=>{});
+   await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});
    emit({status:"backfill-two-hour-source-check-failed",contract,key:twoKey,error:message});
   }
  }
@@ -544,6 +552,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key);
+     const retryGateBypass=reason==="integrity-mismatch"||reason==="manual-refresh";
+     if(!retryGateBypass&&(prev?.status==="failed"||prev?.status==="pending")&&Number.isFinite(prev?.nextRetryAt)&&prev.nextRetryAt>Date.now()){
+      emit({status:"backfill-series-retry-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,nextRetryAt:prev.nextRetryAt});
+      continue;
+     }
      const meta=await readOne(marketDB,META,task.key);
      // Completed series are judged from the shared cache, not by blindly
      // inventorying Gate history on startup. Explicit integrity/manual repair
@@ -578,15 +591,19 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     }
     const failed=[];
     const queue=selectedPlan.map(task=>({...task,historyCursor:old.get(task.key)?.historyCursor??null}));
-    async function worker(){while(canWork()){
+    async function worker(){
+     while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      // Only unfinished, failed, or explicitly damaged series reach this worker.
-      // Completed series with a valid boundary proof are omitted before queue creation.
-      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,previousStatus:prior?.status??null,updatedAt:Date.now()});
+      let taskStarted=false;
       try{
+       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,previousStatus:prior?.status??null,updatedAt:Date.now()});
+       taskStarted=true;
        const result=await runTaskWithSeriesLease(task,backDB,marketDB,reason==="integrity-mismatch");
-       if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
+       if(result?.interrupted){
+        await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
+        return;
+       }
        if(result?.boundaryPending){
         const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
         failed.push(task.key);
@@ -604,21 +621,36 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        await writeTask(backDB,{id:task.key,...task,status:"completed",historyCursor:null,attempt:0,nextRetryAt:0,updatedAt:Date.now(),result});
        emit({status:"backfill-series-completed",...result});
       }catch(error){
-       if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
+       if(!taskStarted){
+        failed.push(task.key);
+        emit({status:"backfill-task-state-write-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)});
+        if(canWork())scheduleRetry(30000);
+        continue;
+       }
+       if(!canWork()||abort?.signal.aborted){
+        try{await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()})}
+        catch(persistError){emit({status:"backfill-task-state-write-failed",key:task.key,error:String(persistError?.message||persistError)})}
+        return;
+       }
        let message=String(error?.message||error);
-       // A partial backfill may have changed persisted candles and invalidated EMA
-       // before a later Gate page fails. Reconcile EMA from the persisted snapshot.
        try{
         const recovery=await onSeriesUpdated({contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"backfill-failure-ema-recovery"});
         if(recovery?.emaUpdated===false||recovery?.emaVerified===false)message+="; EMA recovery did not verify";
        }catch(recoveryError){message+="; EMA recovery failed: "+String(recoveryError?.message||recoveryError)}
        const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
-       failed.push(task.key);await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});
-       emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message});
+       failed.push(task.key);
+       try{await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()})}
+       catch(persistError){message+="; task failure state could not be persisted: "+String(persistError?.message||persistError);if(canWork())scheduleRetry(30000)}
+       emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message,nextRetryAt});
       }
-    }}
+     }
+    }
     emit({status:"backfill-started",total:selectedPlan.length,concurrency:CONCURRENCY});
-    await Promise.all(Array.from({length:CONCURRENCY},worker));
+    const workerResults=await Promise.allSettled(Array.from({length:CONCURRENCY},worker));
+    for(const result of workerResults)if(result.status==="rejected"){
+     failed.push("worker-error");
+     emit({status:"backfill-worker-failed",error:String(result.reason?.message||result.reason)});
+    }
     const sourcePlan=selectedPlan.filter(task=>task.timeframe==="1H"||task.timeframe==="2H");
     if(canWork()&&sourcePlan.length)await verifyTwoHourSources(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork);
     const summary={total:selectedPlan.length,failed:failed.length,failedKeys:[...failed],interrupted:!canWork()};
