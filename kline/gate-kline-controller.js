@@ -472,7 +472,7 @@ async function updateLatestEma(key,rows,db,snapshot=null){
 export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS}={}){
  let dbp=null,dbRetryAt=0,cacheRetryTimer=0;
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),cacheMaintenancePending=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
- const realtimeGapAlerts=new Set();
+ const realtimeGapAlerts=new Set();let resyncPromise=null;
  const hotSeriesCache=new Map(),HOT_SERIES_LIMIT=8;
  function getHotSeries(key){const value=hotSeriesCache.get(key);if(!value)return null;hotSeriesCache.delete(key);hotSeriesCache.set(key,value);return value}
  function setHotSeries(key,value){hotSeriesCache.delete(key);hotSeriesCache.set(key,value);while(hotSeriesCache.size>HOT_SERIES_LIMIT)hotSeriesCache.delete(hotSeriesCache.keys().next().value)}
@@ -886,7 +886,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   dailyRefreshJobs.set(key,job);return job;
  }
  async function resyncLatest(){
+  if(resyncPromise)return resyncPromise;
   if(!canWork())return false;
+  const run=(async()=>{
   const native=[["1H","1h"],["4H","4h"],["8H","8h"]],jobs=[],series=[];
   for(const item of instruments){
    const nextContract=item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT");
@@ -915,6 +917,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const ok=failed===0&&gapSeries===0;
   onState({status:ok?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete",seriesCount:series.length,failedSeries:failed,gapSeries,pendingWriteCount,persisted:writeResult?.ok===true&&pendingWriteCount===0});
   return ok;
+  })();
+  resyncPromise=run.finally(()=>{resyncPromise=null});
+  return resyncPromise;
  }
  async function ingestRealtime(nextContract,tf,rawRows){
   if(stopped||!canWork()||!nextContract||!["1H","4H","8H","D"].includes(tf))return false;
