@@ -1182,7 +1182,7 @@ test("websocket reconnect calibrates latest data and routes detected gaps to tar
   assert.match(reconnect,/websocket-resync-latest-incomplete/);
 });
 
-test("destroyed controller does not schedule cache retry timers", async () => {
+test("pending realtime writes are drained after an in-flight flush", async () => {\n const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");\n assert.match(source, /setTimeout\\(\\(\\)=>\\{writeTimer=0;void flushPendingWrites\\(\\)\\},100\\)/, "a fired debounce timer must clear its handle before attempting a flush");\n assert.match(source, /run\\.finally\\(\\(\\)=>\\{flushPromise=null;if\\(!stopped&&pendingWrites\\.size&&!writeTimer&&!cacheRetryTimer\\)writeTimer=setTimeout\\(/, "writes queued during a single-flight flush must receive a follow-up flush");\n});\n\ntest("destroyed controller does not schedule cache retry timers", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /if\(!stopped&&!cacheRetryTimer\)cacheRetryTimer=setTimeout/);
   assert.match(source, /cacheRetryTimer=0;if\(stopped\)return/);
