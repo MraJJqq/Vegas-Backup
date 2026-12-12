@@ -1,6 +1,6 @@
 import { V9_CONFIG } from "./config.js";
 const DEFINITIONS=globalThis.V9_INSTRUMENT_CATALOG;
-if(!Array.isArray(DEFINITIONS)||DEFINITIONS.length!==16)throw new Error("V9 instrument catalog unavailable");
+if(!Array.isArray(DEFINITIONS)||DEFINITIONS.length!==15)throw new Error("V9 instrument catalog unavailable");
 export const INSTRUMENTS=Object.freeze(DEFINITIONS.map((item,index)=>Object.freeze({...item,index})));
 export const GATE_CONTRACTS=Object.freeze(Object.fromEntries(INSTRUMENTS.map(item=>[item.symbol,item.contract.replace(/USDT$/,"_USDT")])));
 export const INSTRUMENT_BY_CONTRACT=new Map(INSTRUMENTS.map(item=>[item.contract,item]));
