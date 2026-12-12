@@ -896,11 +896,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    for(const [tf,interval] of native){
     const key=keyOf(nextContract,tf),url=API+"/candlesticks?contract="+encodeURIComponent(nextContract)+"&interval="+interval+"&limit=3";
     series.push({contract:nextContract,timeframe:tf,key});
-    jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(!rows.length)throw new Error("Reconnect calibration returned no valid candles");scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");return true;})().catch(error=>{onState({contract:nextContract,timeframe:tf,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
+    jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(!rows.length)throw new Error("Reconnect calibration returned no valid candles");scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");return true;})().catch(error=>{onState({contract:nextContract,timeframe:tf,key,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
    }
    const dailyKey=keyOf(nextContract,"D");series.push({contract:nextContract,timeframe:"D",key:dailyKey});
    const twoHourKey=keyOf(nextContract,"2H");series.push({contract:nextContract,timeframe:"2H",key:twoHourKey});
-   jobs.push(refreshNativeDaily(nextContract).then(Boolean).catch(error=>{onState({contract:nextContract,timeframe:"D",status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
+   jobs.push(refreshNativeDaily(nextContract).then(Boolean).catch(error=>{onState({contract:nextContract,timeframe:"D",key:dailyKey,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
   }
   const outcomes=await Promise.all(jobs);
   let writeResult=await flushPendingWrites();
@@ -927,7 +927,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   // as a realtime trigger, then fetch the native UTC+8 daily candle via REST;
   // never relabel a UTC0 daily OHLCV bar as a UTC+8 candle.
   if(tf==="D"){
-   void refreshNativeDaily(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",status:"daily-native-refresh-failed",error:String(error?.message||error)}));
+   void refreshNativeDaily(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",key:keyOf(nextContract,"D"),status:"daily-native-refresh-failed",error:String(error?.message||error)}));
    return true;
   }
   const normalized=normalize(rawRows,tf);
