@@ -897,11 +897,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(!rows.length)throw new Error("Reconnect calibration returned no valid candles");scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");return true;})().catch(error=>{onState({contract:nextContract,timeframe:tf,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
    }
    const dailyKey=keyOf(nextContract,"D");series.push({contract:nextContract,timeframe:"D",key:dailyKey});
+   const twoHourKey=keyOf(nextContract,"2H");series.push({contract:nextContract,timeframe:"2H",key:twoHourKey});
    jobs.push(refreshNativeDaily(nextContract).then(Boolean).catch(error=>{onState({contract:nextContract,timeframe:"D",status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
   }
   const outcomes=await Promise.all(jobs);
   let writeResult=await flushPendingWrites();
-  for(let attempt=0;attempt<3&&pendingWrites.size>0&&writeResult?.ok!==false;attempt++)writeResult=await flushPendingWrites();
+  for(let attempt=0;attempt<5&&pendingWrites.size>0&&writeResult?.ok!==false;attempt++)writeResult=await flushPendingWrites();
   let gapSeries=0;
   for(const item of series){
    if(!canWork())return false;
@@ -909,9 +910,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const gaps=findCandleGaps(rows,item.timeframe);
    if(gaps.length){gapSeries++;if(!realtimeGapAlerts.has(item.key)){realtimeGapAlerts.add(item.key);onState({status:"cache-integrity-mismatch",key:item.key,contract:item.contract,timeframe:item.timeframe,gapCount:gaps.length,gaps:gaps.slice(0,5),source:"websocket-reconnect-history-check"});}}else realtimeGapAlerts.delete(item.key);
   }
-  const failed=outcomes.filter(value=>value!==true).length+(writeResult?.ok===false?writeResult.failedKeys.length:0);
+  const pendingWriteCount=pendingWrites.size;
+  const failed=outcomes.filter(value=>value!==true).length+(writeResult?.ok===false?writeResult.failedKeys.length:0)+(pendingWriteCount>0?pendingWriteCount:0);
   const ok=failed===0&&gapSeries===0;
-  onState({status:ok?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete",seriesCount:series.length,failedSeries:failed,gapSeries,persisted:writeResult?.ok===true});
+  onState({status:ok?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete",seriesCount:series.length,failedSeries:failed,gapSeries,pendingWriteCount,persisted:writeResult?.ok===true&&pendingWriteCount===0});
   return ok;
  }
  async function ingestRealtime(nextContract,tf,rawRows){
