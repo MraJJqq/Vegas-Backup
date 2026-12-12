@@ -90,7 +90,7 @@ export function createGateWebSocketSubscriptions({
      if(ackTimer){clearTimeoutImpl(ackTimer);ackTimer=0}
      onState({status:"websocket-subscriptions-ready",subscriptions:acknowledged,total:plan.length});
      const reconnected=hasReachedReady;hasReachedReady=true;
-     if(reconnected)onResync({reconnected:true});
+     if(reconnected){try{onResync({reconnected:true,subscriptions:plan.length})}catch(error){onState({status:"websocket-resync-callback-failed",error:String(error?.message||error)})}}
     }
     return;
    }
