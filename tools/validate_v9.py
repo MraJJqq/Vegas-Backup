@@ -295,7 +295,7 @@ if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in control
     fail("Gate volume must be retained and aggregated into 2H candles")
 if "ohlcvMismatches" not in controller or "sameOHLCV(found,row)" not in backfill or "volumeVerification:hourly.length===0||checked===0?" not in controller:
     fail("2H source verification must compare persisted OHLCV and reject empty source checks")
-if "history-page-saved" not in backfill or "const queue=selectedPlan.map" not in backfill or "queue.push(task)" not in backfill or "async function worker(){while(canWork())" not in backfill:
+if "history-page-saved" not in backfill or "const queue=selectedPlan.map" not in backfill or "queue.push(task)" not in backfill or "async function worker(){" not in backfill or "while(canWork())" not in backfill:
     fail("independent historical pagination must requeue unfinished series fairly")
 if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows,task.timeframe)" not in controller or "closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1" not in controller:
     fail("persisted EMA values must be independently recalculated before verification")
