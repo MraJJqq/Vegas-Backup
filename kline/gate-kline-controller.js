@@ -752,7 +752,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return persisted;
  }
- function scheduleWrite(key,rows,done,status="ok",error=null){const task={rows:rows.slice(),done,status,error};pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),task));rememberPendingWrite(key,task);if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},100)}
+ function scheduleWrite(key,rows,done,status="ok",error=null){const task={rows:rows.slice(),done,status,error};pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),task));rememberPendingWrite(key,task);if(!writeTimer)writeTimer=setTimeout(()=>{writeTimer=0;void flushPendingWrites()},100)}
  let flushPromise=null;
  async function flushPendingWrites(){
   if(flushPromise)return flushPromise;
@@ -822,7 +822,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }));
   return {ok:failedKeys.length===0,failedKeys};
   })();
-  flushPromise=run.finally(()=>{flushPromise=null});
+  flushPromise=run.finally(()=>{flushPromise=null;if(!stopped&&pendingWrites.size&&!writeTimer&&!cacheRetryTimer)writeTimer=setTimeout(()=>{writeTimer=0;void flushPendingWrites()},100)});
   return flushPromise;
  }
  async function request(url,tf,priority="history",seriesKey=null){
