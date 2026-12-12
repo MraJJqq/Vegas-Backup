@@ -1163,7 +1163,7 @@ test("2H EMA update is gated by successful 2H K-line persistence", async () => {
     "2H EMA must not run when the corresponding 2H candle write is not durable");
 });
 
-test("websocket reconnect performs latest-only native timeframe calibration", async () => {
+test("websocket reconnect calibrates latest data and routes detected gaps to targeted repair", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const runtime = await readFile(new URL("../modules/v9-runtime.js", import.meta.url), "utf8");
   const subscriptions = await readFile(new URL("../kline/gate-websocket-subscriptions.js", import.meta.url), "utf8");
@@ -1173,9 +1173,13 @@ test("websocket reconnect performs latest-only native timeframe calibration", as
   assert.match(controller, /resyncLatest,resume,suspend/);
   assert.match(runtime, /onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/);
   assert.match(subscriptions, /if\(reconnected\)\{try\{onResync\(/);
-  assert.doesNotMatch(controller.slice(controller.indexOf("async function resyncLatest"), controller.indexOf("async function ingestRealtime")),
-    /reconcileBackfillUpdate|requestRepair|history/,
-    "reconnect calibration must not invoke historical backfill or repair");
+  const reconnect=controller.slice(controller.indexOf("async function resyncLatest"), controller.indexOf("async function ingestRealtime"));
+  assert.doesNotMatch(reconnect,/reconcileBackfillUpdate|requestRepair|fetchRange|backfill\./,
+    "reconnect must delegate repair through the shared integrity event, not embed a second backfill engine");
+  assert.match(reconnect,/websocket-reconnect-history-check/);
+  assert.match(reconnect,/cache-integrity-mismatch/);
+  assert.match(reconnect,/flushPendingWrites\(\)/);
+  assert.match(reconnect,/websocket-resync-latest-incomplete/);
 });
 
 test("destroyed controller does not schedule cache retry timers", async () => {
