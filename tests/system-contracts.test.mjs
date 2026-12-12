@@ -538,7 +538,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(runtime,/maintenance\.run\("open"\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
-  assert.match(runtime,/if\(INSTRUMENTS\.length!==22/);
+  assert.match(runtime,/if\(INSTRUMENTS\.length!==16/);
 });
 
 test("cross-tab Gate deduplication shares only active requests and never completed responses", async () => {
