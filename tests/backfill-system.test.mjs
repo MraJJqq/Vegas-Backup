@@ -210,6 +210,7 @@ test("backfill exposes only the independent historical lifecycle", () => {
 
 // CI-only branch snapshot: validate the same main-branch repair tree.
 test("independent backfill repairs incomplete periods, preserves valid rows, and never writes EMA", async()=>{
+ const realNow=Date.now,stableNow=Math.floor(realNow()/(2*hour*1000))*2*hour*1000+30*60*1000;Date.now=()=>stableNow;
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
  let historical4hPageSent=false,latestRequests=0;
@@ -234,13 +235,13 @@ test("independent backfill repairs incomplete periods, preserves valid rows, and
  try{
   await system.start();
   assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
-  const realNow=Date.now;
   try{
    for(let pass=1;pass<=5&&new Set(events.filter(event=>event.status==="backfill-series-completed").map(event=>event.timeframe)).size<5;pass++){
-    Date.now=()=>realNow()+pass*60000;
+    // Advance the independent boundary proof while keeping the 2H test bucket fixed.
+    Date.now=()=>stableNow+pass*60000;
     await system.start();
    }
-  }finally{Date.now=realNow}
+  }finally{Date.now=()=>stableNow}
   const result=events.filter(event=>event.status==="backfill-finished").at(-1);
   assert.ok(result,JSON.stringify(events));
   assert.ok(result.total>=1,"a resumed pass may contain only the remaining incomplete series");
@@ -318,7 +319,7 @@ test("independent backfill repairs incomplete periods, preserves valid rows, and
   assert.equal(report.totalTasks,5);
   assert.equal(report.statusCounts.completed,5);
  } finally {
-  system.destroy();globalThis.fetch=oldFetch;
+  system.destroy();globalThis.fetch=oldFetch;Date.now=realNow;
  }
 });
 
