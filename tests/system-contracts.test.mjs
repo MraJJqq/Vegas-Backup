@@ -286,6 +286,7 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/recentGaps=findCandleGaps\(snapshot\.candles\.slice\(-4\),seriesTimeframe\)/);
   assert.match(controller,/source:"realtime-continuity-check"/);
   assert.match(controller,/source:"websocket-reconnect-history-check"/);
+  assert.match(controller,/latestCoverage=hasLatestCoverage\(rows,item\.timeframe\)/);
   assert.match(controller,/(?:const|let) writeResult=await flushPendingWrites\(\)/);
   assert.match(controller,/status:ok\?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete"/);
   assert.match(controller,/failedKeys\.push\(key\)/);
