@@ -50,12 +50,12 @@ test("timeframe switch preserves a historical time anchor instead of jumping to 
   assert.equal(resolveViewportRight(candles, state, 900), 2.25);
 });
 
-test("catalog contains 22 unique instruments", () => {
-  assert.equal(INSTRUMENTS.length, 22);
-  assert.equal(new Set(INSTRUMENTS.map(item => item.symbol)).size, 22);
+test("catalog contains 16 unique instruments", () => {
+  assert.equal(INSTRUMENTS.length, 16);
+  assert.equal(new Set(INSTRUMENTS.map(item => item.symbol)).size, 16);
 });
-test("instrument categories are explicit and preserve the existing 18/4 grouping", () => {
-  assert.equal(INSTRUMENTS.filter(item => item.category === "美股巨头").length, 18);
+test("instrument categories are explicit and preserve the remaining 12/4 grouping", () => {
+  assert.equal(INSTRUMENTS.filter(item => item.category === "美股巨头").length, 12);
   assert.equal(INSTRUMENTS.filter(item => item.category === "核心能源").length, 4);
   assert.ok(INSTRUMENTS.every(item => item.category === "美股巨头" || item.category === "核心能源"));
   for (const item of INSTRUMENTS) {
@@ -219,7 +219,7 @@ test("K-line touch gestures retain pan, pinch zoom and host interaction locking"
   assert.match(view, /interaction\("kline-pointer",false\)/);
 });
 
-test("all 22 catalog logos resolve to real local SVG assets", async () => {
+test("all 16 catalog logos resolve to real local SVG assets", async () => {
   for (const item of INSTRUMENTS) {
     assert.ok(item.logo && item.logoGroup, `missing logo mapping for ${item.symbol}`);
     const svg = await source(`assets/logos/${item.logoGroup}/${item.logo}.svg`);
