@@ -283,7 +283,7 @@ test("WebSocket reconnect restores subscriptions without triggering historical b
 
 test("realtime continuity and reconnect recovery verify persisted K-lines before reporting success", async () => {
   const controller=await source("kline/gate-kline-controller.js");
-  assert.match(controller,/recentGaps=findCandleGaps\(snapshot\.candles\.slice\(-4\),seriesTimeframe\)/);
+  assert.match(controller,/recentGaps=findRealtimeCandleGaps\(snapshot\.candles,p\.rows,seriesTimeframe\)/);
   assert.match(controller,/source:"realtime-continuity-check"/);
   assert.match(controller,/source:"websocket-reconnect-history-check"/);
   assert.match(controller,/latestCoverage=hasLatestCoverage\(rows,item\.timeframe\)/);
