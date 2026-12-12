@@ -907,8 +907,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   for(const item of series){
    if(!canWork())return false;
    const snapshot=await read(item.key),rows=merge(snapshot?.candles||[]);
-   const gaps=findCandleGaps(rows,item.timeframe);
-   if(gaps.length){gapSeries++;if(!realtimeGapAlerts.has(item.key)){realtimeGapAlerts.add(item.key);onState({status:"cache-integrity-mismatch",key:item.key,contract:item.contract,timeframe:item.timeframe,gapCount:gaps.length,gaps:gaps.slice(0,5),source:"websocket-reconnect-history-check"});}}else realtimeGapAlerts.delete(item.key);
+   const gaps=findCandleGaps(rows,item.timeframe),latestCoverage=hasLatestCoverage(rows,item.timeframe);
+   if(gaps.length||!latestCoverage){gapSeries++;if(!realtimeGapAlerts.has(item.key)){realtimeGapAlerts.add(item.key);onState({status:"cache-integrity-mismatch",key:item.key,contract:item.contract,timeframe:item.timeframe,gapCount:gaps.length,gaps:gaps.slice(0,5),latestCoverageMissing:!latestCoverage,source:"websocket-reconnect-history-check"});}}else realtimeGapAlerts.delete(item.key);
   }
   const pendingWriteCount=pendingWrites.size;
   const failed=outcomes.filter(value=>value!==true).length+(writeResult?.ok===false?writeResult.failedKeys.length:0)+(pendingWriteCount>0?pendingWriteCount:0);
