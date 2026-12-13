@@ -140,7 +140,7 @@ test("continuous local IndexedDB history can build EMA before exchange-boundary 
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
-  const source = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../kline/backfill/v10-backfill-system.js", import.meta.url), "utf8");
   const localBranch = source.match(/if\(!boundary\)\{[\s\S]*?boundaryCandidatePending/);
   assert.ok(localBranch, "local-history branch must persist before returning");
   assert.match(localBranch[0], /verifySeries\(task\)/);
@@ -181,7 +181,7 @@ test("EMA cache update distinguishes updated, deferred and failed outcomes", asy
 });
 
 test("EMA overlay never calculates or carries forward local fallback values", async () => {
-  const source = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../kline/v10-vegas-ema.js", import.meta.url), "utf8");
   assert.match(source, /^import \{ EMA_DEFS \} from "\.\/ema-engine\.js\?v=/m,
     "overlay must import only the central EMA definitions, not a calculation helper");
   assert.doesNotMatch(source, /\bcalculateEmaFrom\b|\bcalculateEma\b|\bcalculateVegasEma\b/,

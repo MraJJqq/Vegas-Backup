@@ -5,7 +5,7 @@ import "fake-indexeddb/auto";
 
 const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findRealtimeCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
 const { websocketReconnectDelay } = await import("../kline/gate-websocket-subscriptions.js");
-const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
+const { sameEmaCandleSeries } = await import("../kline/v10-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -1068,7 +1068,7 @@ test("realtime K-line and EMA are committed together after EMA persistence", asy
   "missing EMA data must clear the previous overlay before the new K-line rows are submitted");
 });
 test("same-series EMA overlay retains its last good values by timestamp during background revalidation", async () => {
- const overlay=await readFile(new URL("../kline/v9-vegas-ema.js",import.meta.url),"utf8");
+ const overlay=await readFile(new URL("../kline/v10-vegas-ema.js",import.meta.url),"utf8");
  const controller=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
  assert.ok(overlay.includes("preserveExisting&&candles.length"),
   "same-series cache refresh must retain the previous EMA overlay");
@@ -1164,7 +1164,7 @@ test("2H cache seed merges rather than overwrites realtime 1H rows received duri
 });
 
 test("2H candle view determines body color from the aggregated close and open", async () => {
-  const source = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../kline/v10-kline-view.js", import.meta.url), "utf8");
   assert.match(source, /c\.c\s*>=\s*c\.o/);
   assert.match(source, /#22b07d/);
   assert.match(source, /#e5484d/);
@@ -1179,7 +1179,7 @@ test("2H EMA update is gated by successful 2H K-line persistence", async () => {
 
 test("websocket reconnect calibrates latest data and routes detected gaps to targeted repair", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const runtime = await readFile(new URL("../modules/v9-runtime.js", import.meta.url), "utf8");
+  const runtime = await readFile(new URL("../modules/v10-runtime.js", import.meta.url), "utf8");
   const subscriptions = await readFile(new URL("../kline/gate-websocket-subscriptions.js", import.meta.url), "utf8");
   assert.match(controller, /async function resyncLatest\(\)/);
   assert.match(controller, /interval=\"\+interval\+\"&limit=3/);

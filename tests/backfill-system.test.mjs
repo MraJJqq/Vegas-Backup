@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, fetchRange, hasVerifiedCompletedHistory, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
+import { createV10BackfillSystem, fetchRange, hasVerifiedCompletedHistory, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v10-backfill-system.js";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js";
 import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
@@ -173,7 +173,7 @@ test("interrupted routine revalidation preserves an existing verified history st
  market.close();
  const enteredResolvers=[],rejectors=[];
  const entered=new Promise(resolve=>enteredResolvers.push(resolve));
- const system=createV9BackfillSystem({
+ const system=createV10BackfillSystem({
   instruments:[{symbol:"SIM",gateContract:contract}],
   isHidden:()=>false,
   verifySeries:()=>new Promise((_,reject)=>{rejectors.push(reject);enteredResolvers[0]?.()}),
@@ -200,7 +200,7 @@ test("interrupted routine revalidation preserves an existing verified history st
 
 
 test("backfill exposes only the independent historical lifecycle", () => {
- const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ const system=createV10BackfillSystem({instruments:[],isHidden:()=>false});
  assert.equal(typeof system.start,"function");
  assert.equal(typeof system.suspend,"function");
  assert.equal(typeof system.resume,"function");
@@ -231,7 +231,7 @@ test("independent backfill repairs incomplete periods, preserves valid rows, and
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
  };
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
+ const system=createV10BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
  try{
   await system.start();
   assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
@@ -326,7 +326,7 @@ test("independent backfill repairs incomplete periods, preserves valid rows, and
 
 test("2H completed state is revoked until the 1H source is fully verified", async()=>{
  const seeded=await seedIncompleteOneHourWithCompletedTwoHour(),events=[];
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const system=createV10BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  try{
   await system.start();
   const back=await openBackfillDB(),market=await openMarketDB();
@@ -351,7 +351,7 @@ test("backfill does not run a competing periodic latest-candle patrol", async ()
   if(interval==="1h"){const rows=[];for(let time=from;time<=to;time+=hour)rows.push(candle(time));return response(rows)}
   return response([candle(from)]);
  };
- const system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:state=>states.push(state)});
+ const system=createV10BackfillSystem({instruments:[],isHidden:()=>false,onState:state=>states.push(state)});
  try{
   await system.start();
   assert.equal(fiveSecondIntervals,0,"history backfill must not install the closed-candle polling timer");
@@ -360,7 +360,7 @@ test("backfill does not run a competing periodic latest-candle patrol", async ()
 });
 
 test("engine startup failure is retried after IndexedDB becomes available", async()=>{
- const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
+ const events=[],system=createV10BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
  const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
  let failOnce=true,retry=null;
  indexedDB.open=(...args)=>{if(failOnce){failOnce=false;throw new Error("temporary IndexedDB unavailable")}return originalOpen(...args)};
@@ -387,7 +387,7 @@ test("engine startup failure is retried after IndexedDB becomes available", asyn
 
 test("hidden startup waits for resume and duplicate starts do not create parallel runs", async()=>{
  let hidden=true;const events=[];
- const system=createV9BackfillSystem({instruments:[],isHidden:()=>hidden,onState:s=>events.push(s)});
+ const system=createV10BackfillSystem({instruments:[],isHidden:()=>hidden,onState:s=>events.push(s)});
  try{
   await system.start();
   assert.equal(events.some(s=>s.status==="backfill-started"),false);
@@ -400,7 +400,7 @@ test("hidden startup waits for resume and duplicate starts do not create paralle
 
 
 test("engine retry uses increasing capped backoff across consecutive startup failures", async()=>{
- const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
+ const events=[],system=createV10BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
  const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
  const delays=[];let failCount=4;
  indexedDB.open=(...args)=>{if(failCount>0){failCount--;throw new Error("temporary IndexedDB startup failure")}return originalOpen(...args)};
@@ -430,7 +430,7 @@ test("engine retry uses increasing capped backoff across consecutive startup fai
 test("partial database startup failure releases the already-open backfill database", async()=>{
  const originalOpen=indexedDB.open.bind(indexedDB);let calls=0;
  indexedDB.open=(...args)=>{calls++;if(calls===2)throw new Error("market database temporarily unavailable");return originalOpen(...args)};
- const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ const system=createV10BackfillSystem({instruments:[],isHidden:()=>false});
  try{
   await system.start();
   assert.equal(calls,2);
@@ -459,7 +459,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
   req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains("tasks"))db.createObjectStore("tasks",{keyPath:"id"});if(!db.objectStoreNames.contains("staging")){const s=db.createObjectStore("staging",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("locks"))db.createObjectStore("locks",{keyPath:"id"})};
   req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
  });
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const system=createV10BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  let leaseTick=null,retry=null,blockRequests=true,fetchCalls=0;
  globalThis.setInterval=(fn,delay,...args)=>{
   if(delay===20000){leaseTick=()=>fn(...args);return 998877}
@@ -529,7 +529,7 @@ test("failed tasks respect retry backoff unless an explicit repair is requested"
  market.close();back.close();
  const events=[],requests=[],oldFetch=globalThis.fetch;
  globalThis.fetch=async input=>{requests.push(String(input));return response([])};
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const system=createV10BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  const realNow=Date.now;
  try{
   await system.start();
@@ -554,7 +554,7 @@ test("saved history cursor is advisory and reconciles to the actual local oldest
  const back=await openBackfillDB();
  try{const tx=back.transaction(["tasks"],"readwrite");tx.objectStore("tasks").put({id:seeded.twoHourKey,key:seeded.twoHourKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"2H",status:"pending",historyCursor:1,attempt:0,nextRetryAt:0});await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)})}finally{back.close()}
  globalThis.fetch=async input=>{const url=new URL(String(input)),interval=url.searchParams.get("interval");if(url.searchParams.has("from"))return response([]);if(interval==="1h")return response(Array.from({length:12},(_,i)=>candle(Math.floor(Date.now()/3600000)*hour-(11-i)*hour)));return response([candle(expectedLatestCandleTimestamp("4H"))])};
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const system=createV10BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  try{await system.start();assert.ok(events.some(event=>event.status==="backfill-cursor-reconciled"),JSON.stringify(events))}finally{system.destroy();globalThis.fetch=oldFetch}
 });
 
@@ -579,7 +579,7 @@ test("one local cache read failure is isolated to its series and does not abort 
   return originalGetAll.call(this,key);
  };
  globalThis.fetch=async()=>response([]);
- const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
+ const system=createV10BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
   await system.start("manual-refresh");
   assert.equal(injected,2,"the local cache read fault must be isolated to its series during the direct scan and the independent 2H source audit");
@@ -602,7 +602,7 @@ test("failed Gate requests reconcile EMA from the persisted partial K-line serie
  // A transport failure exercises the worker catch/recovery path for every timeframe.
  // Empty historical pages can instead enter the separate two-round boundary-confirmation path.
  globalThis.fetch=async()=>{throw new Error("synthetic Gate transport failure")};
- const system=createV9BackfillSystem({
+ const system=createV10BackfillSystem({
   instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],
   isHidden:()=>false,
   onSeriesUpdated:async detail=>{handoffs.push(detail);return {emaUpdated:true,emaVerified:true}},
@@ -624,7 +624,7 @@ test("failed Gate requests reconcile EMA from the persisted partial K-line serie
 
 
 test("backfill scan returns an explicit zero-failure summary",async()=>{
- const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:event=>events.push(event)});
+ const events=[],system=createV10BackfillSystem({instruments:[],isHidden:()=>false,onState:event=>events.push(event)});
  try{
   const result=await system.start("scheduled");
   assert.deepEqual(result,{total:0,failed:0,failedKeys:[],interrupted:false});

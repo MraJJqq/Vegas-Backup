@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static integrity checks for the standalone VEGAS V9 Pages site."""
+"""Static integrity checks for the standalone VEGAS V10 Pages site."""
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
@@ -98,11 +98,11 @@ for old_name in ("universe-v4.js", "page-lifecycle-v4.js",
     if (ROOT / "modules/shared" / old_name).exists() or (ROOT / "kline" / old_name).exists():
         fail(f"legacy module file remains: {old_name}")
 
-runtime = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
-if "universe-v9.js" not in runtime or "page-lifecycle-v9.js" not in runtime:
-    fail("runtime is not wired exclusively to the V9 shared infrastructure")
-if "createV9KlineView" not in runtime:
-    fail("runtime is not wired to the V9 K-line view")
+runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
+if "universe-v10.js" not in runtime or "page-lifecycle-v10.js" not in runtime:
+    fail("runtime is not wired exclusively to the V10 shared infrastructure")
+if "createV10KlineView" not in runtime:
+    fail("runtime is not wired to the V10 K-line view")
 if "selectSymbol(sessionQueue[logoIndex].symbol)" not in runtime:
     fail("page startup must select the active symbol before starting K-line maintenance")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
@@ -114,12 +114,12 @@ if any(token in controller for token in legacy_queue_tokens):
 if "buildPatrolPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=>" not in controller:
     fail("full-universe latest-series planning is missing")
 if "instruments:GATE_INSTRUMENTS" not in runtime:
-    fail("K-line maintenance must receive the authoritative V9 instrument universe")
+    fail("K-line maintenance must receive the authoritative V10 instrument universe")
 if any(token in controller for token in ("createLocalInventory", "refreshAll", "latest-patrol", "latestPatrolOffset")):
     fail("a competing all-series latest REST patrol remains in the K-line controller")
 if "async function ingestRealtime(nextContract,tf,rawRows)" not in controller:
     fail("Gate realtime subscription ingestion entry is missing")
-if "withKlineSeriesLock" not in controller or "withKlineSeriesLock" not in (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8"):
+if "withKlineSeriesLock" not in controller or "withKlineSeriesLock" not in (ROOT / "kline/backfill/v10-backfill-system.js").read_text(encoding="utf-8"):
     fail("realtime and historical backfill must share the same per-series write coordinator")
 
 if (ROOT / "kline/latest-patrol-scheduler.js").exists() or (ROOT / "tests/latest-patrol-scheduler.test.mjs").exists():
@@ -136,12 +136,12 @@ if not re.search(r"#app\s*\{[^}]*position\s*:\s*relative", full_screen_source):
     fail("global full-screen stylesheet must establish #app as the K-line positioning root")
 if not re.search(r"#kline-host\s*\{[^}]*position\s*:\s*absolute[^}]*inset\s*:\s*0", full_screen_source):
     fail("K-line host must fill the complete #app viewport")
-kline_view_source = (ROOT / "kline/v9-kline-view.js").read_text(encoding="utf-8")
+kline_view_source = (ROOT / "kline/v10-kline-view.js").read_text(encoding="utf-8")
 if "host.appendChild(canvas)" not in kline_view_source or "host.appendChild(overlayCanvas)" not in kline_view_source:
     fail("K-line and EMA canvases must share the full-screen K-line host")
 if "observer.observe(host)" not in kline_view_source or "overlay.setView(viewport())" not in kline_view_source:
     fail("K-line and EMA overlays must share host sizing and viewport coordinates")
-if not re.search(r"#timeframe-frame\s*\{[^}]*height\s*:\s*calc\(var\(--v9-timeframe-ch\)\*6\.4\)", full_screen_source):
+if not re.search(r"#timeframe-frame\s*\{[^}]*height\s*:\s*calc\(var\(--v10-timeframe-ch\)\*6\.4\)", full_screen_source):
     fail("global full-screen stylesheet must restore the five-period wheel geometry")
 if not re.search(r"#timeframe-frame\s*\{[^}]*z-index\s*:\s*2000", full_screen_source):
     fail("timeframe wheel must retain z-index 2000")
@@ -175,10 +175,10 @@ if "async function updateLatest(" in controller or "async function repairGaps(" 
     fail("a competing controller-side latest REST or gap-repair engine remains")
 if 'putMemory(key,volatile||{},rows,done,status,error)' not in controller or "memoryCacheIncomplete.add(key)" not in controller or 'mode:"memory-fallback"' not in controller:
     fail("K-line must retain the full volatile-cache fallback when IndexedDB is unavailable")
-backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+backfill_source = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill" in runtime or
+if ("createV10BackfillSystem" not in runtime or "enableHistoryBackfill" in runtime or
         "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
         'function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run("open")}' not in runtime or
         "void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance()" not in runtime or
@@ -197,37 +197,37 @@ if "hasLatestCoverage" not in controller or "latest-verified" not in controller:
 if "latest-verified" not in controller:
     fail("successful gap repair does not mark the series verified")
 if 'DB_NAME="vegas-v9-market-cache"' not in controller:
-    fail("Gate IndexedDB namespace is not V9-isolated")
+    fail("Gate IndexedDB namespace is not V10-isolated")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 if 'DB_VERSION=3' not in controller or 'META_STORE="seriesMeta"' not in controller or 'EMA_STORE="emaRows"' not in controller:
-    fail("V9 persistent EMA cache schema version 3 is missing")
+    fail("V10 persistent EMA cache schema version 3 is missing")
 if "ensureEmaSeries" not in controller or "updateLatestEma" not in controller:
-    fail("V9 full-history and incremental EMA cache handling is missing")
-ema_overlay_source = (ROOT / "kline/v9-vegas-ema.js").read_text(encoding="utf-8")
+    fail("V10 full-history and incremental EMA cache handling is missing")
+ema_overlay_source = (ROOT / "kline/v10-vegas-ema.js").read_text(encoding="utf-8")
 if "preserveExisting&&candles.length" not in ema_overlay_source or "const oldPositions=new Map(candles.map((row,index)=>[row.t,index]))" not in ema_overlay_source:
     fail("same-series EMA values must remain visible by timestamp while background revalidation runs")
 if "memoryCacheIncomplete" not in controller or "while(memoryCache.size>8)" not in controller or "const data=merge(previous.candles,rows)" not in controller:
-    fail("V9 volatile fallback must preserve each retained series in full and mark evicted series incomplete")
+    fail("V10 volatile fallback must preserve each retained series in full and mark evicted series incomplete")
 if "truncated:" in controller or "cache-memory-limit" in controller:
-    fail("V9 volatile fallback still truncates candle history")
+    fail("V10 volatile fallback still truncates candle history")
 if 'createIndex("series","series"' not in controller or not ('rowsStore.put({id:key+"|"+c.t,series:key,...c})' in controller or 'rowsStore.put({id,series:key,...row})' in controller) or 'const id=key+"|"+row.t' not in controller:
-    fail("V9 per-candle IndexedDB storage is missing")
+    fail("V10 per-candle IndexedDB storage is missing")
 if "navigator.storage?.estimate" in controller or "cache-storage-pressure" in controller:
     fail("obsolete one-shot browser storage pressure check remains in the K-line runtime")
 if "memoryCacheIncomplete" not in controller:
-    fail("V9 fallback cache eviction can incorrectly mark partial history complete")
+    fail("V10 fallback cache eviction can incorrectly mark partial history complete")
 if "discardedLegacyArray" not in controller:
-    fail("V9 legacy cache migration may retain a duplicate full candle array in metadata")
+    fail("V10 legacy cache migration may retain a duplicate full candle array in metadata")
 
 
 # Static CSS/JS entry resources use explicit per-system cache tokens.
-STATIC_ASSET_VERSION = "v9-static-20261210-01"
-KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v9-ema-synchronized-render-20261210-1"
-APP_UPDATE_VERSION = "v9-20261212-03"
-CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
+STATIC_ASSET_VERSION = "v10-static-20261210-01"
+KLINE_SYNC_VERSION = "v10-local-kline-20261207-01"
+VIEW_SYNC_VERSION = "v10-ema-stale-while-revalidate-20261210-1"
+CONTROLLER_SYNC_VERSION = "v10-ema-synchronized-render-20261210-1"
+APP_UPDATE_VERSION = "v10-20261213-01"
+CARDS_PAUSED_VERSION = "v10-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -245,16 +245,16 @@ if (f'const BUILD_RELEASE = "{APP_UPDATE_VERSION}"' not in (ROOT / "app-update.j
         f'const RELEASE = "{APP_UPDATE_VERSION}"' not in (ROOT / "service-worker.js").read_text(encoding="utf-8") or
         f'"version": "{APP_UPDATE_VERSION}"' not in (ROOT / "version.json").read_text(encoding="utf-8")):
     fail("Home Screen updater, service worker and release marker must use the same release version")
-if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
-    fail("V9 runtime entry cache version is not refreshed for the current release")
+if f'modules/v10-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
+    fail("V10 runtime entry cache version is not refreshed for the current release")
 if f'cards/rolling-cards.js?v={CARDS_PAUSED_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("rolling card paused-default release cache version is missing")
-runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
-if f'v9-kline-view.js?v={VIEW_SYNC_VERSION}' not in runtime_source:
-    fail("V9 K-line view import cache version is not refreshed")
+runtime_source = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
+if f'v10-kline-view.js?v={VIEW_SYNC_VERSION}' not in runtime_source:
+    fail("V10 K-line view import cache version is not refreshed")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in runtime_source:
     fail("Gate K-line controller import cache version is not refreshed")
-backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+backfill_source = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(encoding="utf-8")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
     fail("backfill engine imports a stale Gate K-line controller module")
 websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(encoding="utf-8")
@@ -277,7 +277,7 @@ if "userRotationPaused" not in runtime_source:
 
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-backfill = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+backfill = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(encoding="utf-8")
 if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
     fail("historical 2H buckets must require both aligned 1H candles")
 if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in backfill:
@@ -304,10 +304,10 @@ if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYA
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
     fail("backfill must only fill missing latest coverage and preserve concurrent fresher cache writes")
-if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in backfill:
+if "gate-request-scheduler.js?v=v10-kline-coordination-20261206-8" not in controller or "gate-request-scheduler.js?v=v10-kline-coordination-20261206-8" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
 series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
-if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
+if "cross-tab-locks.js?v=v10-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v10-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
     fail("K-line series mutations must use the current cross-tab lease coordinator with same-tab fallback when cross-tab storage is unavailable")
 if 'TASKS="tasks"' not in backfill or "function writeTask(db,task)" not in backfill or 'status:"failed"' not in backfill or "nextRetryAt" not in backfill:
     fail("failed historical gap tasks must persist in the independent backfill IndexedDB")
@@ -316,7 +316,7 @@ if "scheduleRetry" not in backfill or "retryTimer" not in backfill or "latestCov
 
 # The shared timeframe system is fixed to five periods, including 2H aggregation.
 timeframe = (ROOT / "modules/timeframe-switch/index.html").read_text(encoding="utf-8")
-runtime = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
+runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
 logo = (ROOT / "modules/logo/logo.js").read_text(encoding="utf-8")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 for label, source in (("timeframe selector", timeframe), ("runtime", runtime), ("logo countdown", logo), ("K-line controller", controller)):
@@ -328,7 +328,7 @@ if "VEGAS_TIMEFRAME_CHANGE" not in timeframe or "VEGAS_TIMEFRAME_INTERACTION" no
     fail("timeframe wheel interaction and synchronization bridge is incomplete")
 if "VEGAS_TIMEFRAME_CHANGE" not in runtime or "VEGAS_TIMEFRAME_INTERACTION" not in runtime:
     fail("runtime timeframe change and interaction-lock bridge is incomplete")
-drawing = (ROOT / "modules/drawing-tools/v9-drawing-tools.js").read_text(encoding="utf-8")
+drawing = (ROOT / "modules/drawing-tools/v10-drawing-tools.js").read_text(encoding="utf-8")
 if 'class="pd-btn" id="pd-pen"' not in drawing or 'class="pd-btn off" id="pd-trash"' not in drawing:
     fail("last-release drawing toolbar controls are missing")
 if "function cancelInteractionPointers()" not in drawing or 'orientationchange",cancelInteractionPointers' not in drawing:
@@ -344,7 +344,7 @@ if "window.updateQuote=" in card_source or "VEGAS_SET_CARD_ORDER" in card_source
     fail("obsolete single-quote or message-based card-order API remains")
 if "window.updateQuotes=function" not in card_source or "window.setCardOrder=function" not in card_source:
     fail("card batch quote and direct order APIs are required")
-universe_source = (ROOT / "modules/shared/universe-v9.js").read_text(encoding="utf-8")
+universe_source = (ROOT / "modules/shared/universe-v10.js").read_text(encoding="utf-8")
 if "category:index<" in universe_source or "...item,index" not in universe_source:
     fail("instrument categories must come from explicit catalog fields, not array positions")
 
@@ -353,9 +353,9 @@ catalog = (ROOT / "modules/shared/instrument-catalog.js").read_text(encoding="ut
 catalog_symbols = re.findall(r'\["([A-Z0-9]+)","[A-Z0-9]+USDT"', catalog)
 if len(catalog_symbols) != 15 or len(set(catalog_symbols)) != 15:
     fail(f"local instrument catalog must contain exactly 15 unique symbols; found {len(catalog_symbols)}")
-runtime = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
+runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
 if "INSTRUMENTS.length!==15" not in runtime:
-    fail("V9 runtime must use the 15-symbol local pool")
+    fail("V10 runtime must use the 15-symbol local pool")
 
 
 # The browser K-line system is local-cache-only; no cloud publisher or snapshot consumer remains.
@@ -367,8 +367,8 @@ if (ROOT / "tools/refresh_market_data.py").exists() or (ROOT / "tests/test_refre
 
 # Report every check only after all validation rules have run.
 if errors:
-    print("V9 validation FAILED:")
+    print("V10 validation FAILED:")
     for error in errors:
         print(" -", error)
     sys.exit(1)
-print(f"V9 validation passed: {len(html_files)} HTML files; local references, inline scripts, CSS, imports, namespaces and dependencies checked.")
+print(f"V10 validation passed: {len(html_files)} HTML files; local references, inline scripts, CSS, imports, namespaces and dependencies checked.")

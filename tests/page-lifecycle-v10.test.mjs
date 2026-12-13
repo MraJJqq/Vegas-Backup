@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPageLifecycle } from "../modules/shared/page-lifecycle-v9.js";
+import { createPageLifecycle } from "../modules/shared/page-lifecycle-v10.js";
 
 class FakeTarget {
   listeners = new Map();

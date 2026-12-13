@@ -1,13 +1,13 @@
 import { createLifecycleScope } from "./shared/lifecycle.js";
-import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
-import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
-import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
-import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-ema-stale-while-revalidate-20261210-1";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-ema-synchronized-render-20261210-1";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-gap-recovery-20261211-01";
-import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-maintenance-cleanup-20261211-02";
-import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v9-gate-ws-native-d-20261210-1";
-import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261207-01";
+import { mountV10DrawingTools } from "./drawing-tools/v10-drawing-tools.js";
+import { createPageLifecycle } from "./shared/page-lifecycle-v10.js";
+import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v10.js";
+import { createV10KlineView } from "../kline/v10-kline-view.js?v=v10-ema-stale-while-revalidate-20261210-1";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v10-ema-synchronized-render-20261210-1";
+import { createV10BackfillSystem } from "../kline/backfill/v10-backfill-system.js?v=v10-backfill-gap-recovery-20261211-01";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v10-maintenance-cleanup-20261211-02";
+import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v10-gate-ws-native-d-20261210-1";
+import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v10-local-kline-20261207-01";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -27,9 +27,9 @@ const firstIndex=sessionQueue.findIndex(item=>item.symbol!==previous);
 if(firstIndex>0)sessionQueue=[...sessionQueue.slice(firstIndex),...sessionQueue.slice(0,firstIndex)];
 else if(firstIndex<0&&sessionQueue.length>1)sessionQueue.push(sessionQueue.shift());
 try{localStorage.setItem(RANDOM_START,sessionQueue[0].symbol)}catch(_){}
-if(INSTRUMENTS.length!==15||Object.keys(GATE_CONTRACTS).length!==INSTRUMENTS.length)throw new Error("V9 instrument universe mismatch");
+if(INSTRUMENTS.length!==15||Object.keys(GATE_CONTRACTS).length!==INSTRUMENTS.length)throw new Error("V10 instrument universe mismatch");
 const GATE_INSTRUMENTS=INSTRUMENTS.map(item=>Object.freeze({...item,gateContract:GATE_CONTRACTS[item.symbol]}));
-if(GATE_INSTRUMENTS.some(item=>!item.gateContract))throw new Error("V9 Gate contract mapping incomplete");
+if(GATE_INSTRUMENTS.some(item=>!item.gateContract))throw new Error("V10 Gate contract mapping incomplete");
 function sendLogoSymbol(index=logoIndex){const item=sessionQueue[index];if(item&&logoFrame?.contentWindow)logoFrame.contentWindow.postMessage({type:"VEGAS_LOGO_SET_SYMBOL",symbol:item.symbol},location.origin);}
 function sendLogoTimeframe(value=timeframe){if(logoFrame?.contentWindow)logoFrame.contentWindow.postMessage({type:"VEGAS_LOGO_SET_TIMEFRAME",timeframe:value},location.origin);}
 function sendLogoState(index=logoIndex,value=timeframe){sendLogoSymbol(index);sendLogoTimeframe(value);}
@@ -41,8 +41,8 @@ function setInteractionLock(source,active){
  if(interactionLocks.size||interactionResumeTimer!==null||transitionActive)return;
  interactionResumeTimer=setTimeout(()=>{interactionResumeTimer=null;if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();},0);
 }
-const view=createV9KlineView({host:klineHost,onInteractionChange:setInteractionLock});
-const drawingTools=mountV9DrawingTools({app,onModeChange:active=>setInteractionLock("drawing-tools",active)});
+const view=createV10KlineView({host:klineHost,onInteractionChange:setInteractionLock});
+const drawingTools=mountV10DrawingTools({app,onModeChange:active=>setInteractionLock("drawing-tools",active)});
 let drawingLayoutRefresh=null,drawingLayoutRefreshSecond=null;
 function refreshDrawingLayout(){
  if(destroyed)return;
@@ -81,13 +81,13 @@ lifecycle.listen(document,"keydown",event=>{
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
 let backfill=null,maintenance=null,subscriptionManager=null;
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed"||s.status==="daily-native-refresh-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
-backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s)}});
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed"||s.status==="daily-native-refresh-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
+backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
-subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:()=>{void controller.resyncLatest()},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V9 subscription]",s)}});
-lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
-lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
-function selectSymbol(symbol){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return controller.select(symbol,contract,timeframe);}
+subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:()=>{void controller.resyncLatest()},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
+lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V10 unhandled rejection]",event.reason));
+lifecycle.listen(window,"error",event=>console.error("[VEGAS V10 runtime error]",event.message,event.filename,event.lineno));
+function selectSymbol(symbol){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V10] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return controller.select(symbol,contract,timeframe);}
 function clearRotationTimers(){if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}if(transitionTimer!==null){clearTimeout(transitionTimer);transitionTimer=null;}}
 function desiredTarget(){return queuedTarget||activeTarget||{symbolIndex:logoIndex,timeframe};}
 function beginTransition(target){
@@ -119,13 +119,13 @@ function beginTransition(target){
   // Keep the viewport hidden until the new timeframe's cached K-line and EMA
   // have both been handed to the view. Only then start the 1.5s incoming fade.
   Promise.resolve(selectionReady).catch(error=>{
-   console.warn("[VEGAS V9] viewport selection failed",error);
+   console.warn("[VEGAS V10] viewport selection failed",error);
    return false;
   }).then(selectionApplied=>{
    if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
    const selected=controller.state;
    if(selectionApplied!==true||selected.symbol!==item.symbol||selected.contract!==GATE_CONTRACTS[item.symbol]||selected.timeframe!==timeframe){
-    console.warn("[VEGAS V9] viewport selection not committed; restoring the last committed symbol",{
+    console.warn("[VEGAS V10] viewport selection not committed; restoring the last committed symbol",{
      expected:{symbol:item.symbol,contract:GATE_CONTRACTS[item.symbol],timeframe},
      actual:{symbol:selected.symbol,contract:selected.contract,timeframe},
      selectionApplied
@@ -139,7 +139,7 @@ function beginTransition(target){
     sendTimeframeState(timeframe);
     drawingTools.setSymbol(previousItem.symbol);
     Promise.resolve(controller.select(previousItem.symbol,GATE_CONTRACTS[previousItem.symbol],timeframe)).catch(error=>{
-     console.warn("[VEGAS V9] previous viewport restore failed",error);
+     console.warn("[VEGAS V10] previous viewport restore failed",error);
      return false;
     }).then(restored=>{
      if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
@@ -189,7 +189,7 @@ function transitionToIndex(index){
  if(normalized===desiredTarget().symbolIndex)return;
  requestTransition({symbolIndex:normalized});
 }
-/* V9 K-line keyboard navigation: left=previous symbol, right=next symbol. */
+/* V10 K-line keyboard navigation: left=previous symbol, right=next symbol. */
 lifecycle.listen(document,"keydown",event=>{
  if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
  const target=event.target;
@@ -221,7 +221,7 @@ async function refreshCardQuotes(){
    if(open>0&&Number.isFinite(open))updates.push([item.index,last,open]);
   }
   if(!destroyed&&!isRuntimeHidden())window.updateQuotes(updates);
- }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V9 Gate card quotes]",error);}
+ }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V10 Gate card quotes]",error);}
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
 function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run("open")}
@@ -267,6 +267,6 @@ function initializeCards(){
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance();subscriptionManager.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
-window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>{const state=controller.state;return maintenance.run("manual-refresh","gate-usdt:"+state.contract+":"+state.timeframe)},exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get maintenanceState(){const backfillState=backfill.state,maintenanceState=maintenance.state;return Object.freeze({known:true,backfillRunning:backfillState.running,backfillPaused:backfillState.paused,backfillRetryPending:backfillState.retryPending,backfillRetryAt:backfillState.retryAt,maintenanceRunning:maintenanceState.running,maintenancePending:maintenanceState.pendingRun,maintenanceSuspended:maintenanceState.suspended,destroyed:maintenanceState.destroyed})},get state(){return controller.state;}});
+window.V10Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>{const state=controller.state;return maintenance.run("manual-refresh","gate-usdt:"+state.contract+":"+state.timeframe)},exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get maintenanceState(){const backfillState=backfill.state,maintenanceState=maintenance.state;return Object.freeze({known:true,backfillRunning:backfillState.running,backfillPaused:backfillState.paused,backfillRetryPending:backfillState.retryPending,backfillRetryAt:backfillState.retryAt,maintenanceRunning:maintenanceState.running,maintenancePending:maintenanceState.pendingRun,maintenanceSuspended:maintenanceState.suspended,destroyed:maintenanceState.destroyed})},get state(){return controller.state;}});
 
-console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
+console.info("[VEGAS V10] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");

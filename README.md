@@ -1,4 +1,4 @@
-# VEGAS V9
+# VEGAS V10
 
 独立重建的Vegas行情网页。源码与素材基线来自 [MraJJqq/Media](https://github.com/MraJJqq/Media)。
 
@@ -12,7 +12,7 @@
 
 ## 保留的界面系统
 
-- Logo、背景、16 张行情卡片。
+- Logo、背景、15 张行情卡片。
 - K 线与 EMA 独立绘制层。
 - 周期选择与视窗拖动、缩放、最新端定位和状态恢复。
 - 全屏动态适配、PWA 和 Service Worker。

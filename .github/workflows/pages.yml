@@ -1,4 +1,4 @@
-name: Deploy V9 to GitHub Pages
+name: Deploy V10 to GitHub Pages
 on:
   push:
     branches: [main]

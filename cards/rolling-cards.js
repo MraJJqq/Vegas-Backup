@@ -8,12 +8,12 @@ var CURVE=.28;
 var FRICTION=1.8;
 var FLING_MAX=5;
 var SLOP=4;
-var CRUISE_MS=30;   // 巡航时最小帧间隔（≈30fps），拖动/惯性时自动 60fps
+var CRUISE_MS=0;   // 巡航时最小帧间隔（0=不限帧）
 var FLUSH_MS=250;   // 行情文字最多每 250ms 写一次 DOM
 /* ================================= */
 
-var CATALOG=window.V9_INSTRUMENT_CATALOG;
-if(!Array.isArray(CATALOG)||CATALOG.length!==15)throw new Error("V9 instrument catalog unavailable");
+var CATALOG=window.V10_INSTRUMENT_CATALOG;
+if(!Array.isArray(CATALOG)||CATALOG.length!==15)throw new Error("V10 instrument catalog unavailable");
 
 /* 性能 CSS：独立图层 + 隔离布局（不用 paint 包含，避免裁掉发光/阴影） */
 var perfCss=document.createElement("style");
@@ -101,12 +101,12 @@ function render(){
     if(hid[i]){hid[i]=0;e.style.visibility="visible";e.style.pointerEvents="auto";if(dirty[i])flush(i)}
     var sinF=sinPos*slotCos[slot]+cosPos*slotSin[slot];
     var c=cosPos*slotCos[slot]-sinPos*slotSin[slot];
-    var tx=Math.round((x0+sinF*Rx)*10)/10,ty=Math.round((y0-(1-c)*Ry)*10)/10,sc=Math.round(bs*(.62+.38*c)*1000)/1000;
+    var tx=Math.round((x0+sinF*Rx)*100)/100,ty=Math.round((y0-(1-c)*Ry)*100)/100,sc=Math.round(bs*(.62+.38*c)*10000)/10000;
     if(tx!==lastX[i]||ty!==lastY[i]||sc!==lastScale[i]){
-      e.style.transform="translate3d("+tx.toFixed(1)+"px,"+ty.toFixed(1)+"px,0) scale("+sc.toFixed(3)+")";
+      e.style.transform="translate3d("+tx.toFixed(2)+"px,"+ty.toFixed(2)+"px,0) scale("+sc.toFixed(4)+")";
       lastX[i]=tx;lastY[i]=ty;lastScale[i]=sc;
     }
-    var o=(1-a/A)*2.4;o=o>1?1:o;o=Math.round(o*OPACITY*40)/40;
+    var o=(1-a/A)*2.4;o=o>1?1:o;o=Math.round(o*OPACITY*400)/400;
     if(o!==op[i]){op[i]=o;e.style.opacity=o}
   }
 }

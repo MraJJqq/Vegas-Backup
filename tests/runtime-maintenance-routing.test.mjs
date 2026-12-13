@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 
-const runtime = await readFile(new URL("../modules/v9-runtime.js", import.meta.url), "utf8");
+const runtime = await readFile(new URL("../modules/v10-runtime.js", import.meta.url), "utf8");
 const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
 
 test("page resume restores live updates and runs the lifecycle backfill once without reconnect routing", () => {

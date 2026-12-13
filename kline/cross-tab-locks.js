@@ -53,7 +53,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function createLeaseLockRunner({
   acquireLease, renewLease, releaseLease,
-  createOwner = () => globalThis.crypto?.randomUUID?.() || ("v9-lock-" + Date.now() + "-" + Math.random().toString(36).slice(2)),
+  createOwner = () => globalThis.crypto?.randomUUID?.() || ("v10-lock-" + Date.now() + "-" + Math.random().toString(36).slice(2)),
   leaseMs = LEASE_MS, renewMs = RENEW_MS, waitMs = 100,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval
 }) {

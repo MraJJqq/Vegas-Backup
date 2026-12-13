@@ -1,22 +1,131 @@
-:root{--tx:#f2f5ff;color-scheme:dark}
-/* 底部约 20% 高度的悬浮条；无背景 */
-#ring{
-  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;
-  cursor:grab;color:var(--tx);font-family:-apple-system,"SF Pro Display","PingFang SC",Roboto,sans-serif}
-/* 卡片底板：静态，只绘制一次；颜色走变量，涨跌只切换一个 class */
-.c{--c:#00f5a0;--g:rgba(0,245,160,.22);--bd:rgba(0,245,160,.55);
-  position:absolute;left:0;top:0;width:172px;height:100px;box-sizing:border-box;border-radius:14px;opacity:0;overflow:hidden;
-  pointer-events:none;contain:layout style;
-  background:transparent;
-  border:1px solid var(--bd);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 -14px 24px -16px var(--c)}
-/* 不强制逐卡 will-change 晋升/回收；卡片使用现有 translate3d 变换。 */
-.c.dn{--c:#ff3b6b;--g:rgba(255,59,107,.22);--bd:rgba(255,59,107,.55)}
-/* 文字层：独立图层，价格刷新只重绘这一小块，不会重绘底板 */
-.fg{position:absolute;left:0;top:0;right:0;bottom:0;padding:11px 12px}
-.row{display:flex;justify-content:space-between;align-items:center}
-.sym{display:flex;align-items:center;gap:8px;font-weight:700;font-size:12px;white-space:nowrap;line-height:1.15}
-.ico{width:24px;height:24px;flex:0 0 24px;display:block;object-fit:contain}
-.quote{display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:5px;min-width:0}
-.chg{flex:0 0 auto;font-weight:700;font-size:9px;padding:3px 7px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent);border:1px solid color-mix(in srgb,var(--c) 45%,transparent)}
-.price{min-width:0;margin:0;font-size:22px;line-height:1.1;font-weight:800;letter-spacing:-.5px;font-variant-numeric:tabular-nums;color:var(--c);white-space:nowrap}
+:root {
+  --tx: #f2f5ff;
+  color-scheme: dark;
+}
+
+/* V10 保留原有圆环滚动引擎：卡片由 JS 绝对定位、缩放和控制显隐。 */
+#ring {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  cursor: grab;
+  color: var(--tx);
+  font-family: -apple-system, "SF Pro Display", "PingFang SC", Roboto, sans-serif;
+}
+
+/* V10 不使用 flex 排列，避免覆盖滚动引擎的 translate3d 定位。 */
+#vp {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 卡片外框：保留 V10 原有固定基准尺寸，由 JS 统一缩放。 */
+.c {
+  --c: #00f5a0;
+  --g: rgba(0,245,160,.22);
+  --bd: rgba(0,245,160,.55);
+  --bg: rgba(0,245,160,.18);
+  --bd2: rgba(0,245,160,.45);
+
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 172px;
+  height: 100px;
+  box-sizing: border-box;
+  border-radius: 14px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+  border: 1px solid var(--bd);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22);
+  contain: layout style;
+  container-type: inline-size;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.c::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 45%;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(to top, var(--g), transparent);
+}
+
+.c.dn {
+  --c: #ff3b6b;
+  --g: rgba(255,59,107,.22);
+  --bd: rgba(255,59,107,.55);
+  --bg: rgba(255,59,107,.18);
+  --bd2: rgba(255,59,107,.45);
+}
+
+.fg {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: clamp(4px,7cqw,11px) clamp(5px,7cqw,12px);
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sym {
+  display: flex;
+  align-items: center;
+  gap: clamp(3px,4.5cqw,8px);
+  font-weight: 700;
+  font-size: clamp(7px,7cqw,12px);
+  white-space: nowrap;
+  line-height: 1.15;
+}
+
+.ico {
+  width: clamp(12px,14cqw,24px);
+  height: clamp(12px,14cqw,24px);
+  flex: 0 0 clamp(12px,14cqw,24px);
+  display: block;
+  object-fit: contain;
+}
+
+.quote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: clamp(1px,2.5cqw,5px);
+  min-width: 0;
+}
+
+.chg {
+  flex: 0 0 auto;
+  font-weight: 700;
+  font-size: clamp(6px,5.2cqw,9px);
+  padding: clamp(1px,1.8cqw,3px) clamp(3px,4cqw,7px);
+  border-radius: 99px;
+  color: var(--c);
+  background: var(--bg);
+  border: 1px solid var(--bd2);
+}
+
+.price {
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(10px,12.8cqw,22px);
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--c);
+  white-space: nowrap;
+}

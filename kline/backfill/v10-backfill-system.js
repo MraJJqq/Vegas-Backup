@@ -1,7 +1,7 @@
-import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-ema-synchronized-render-20261210-1";
+import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v10-history-proof-20261206-1";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v10-ema-synchronized-render-20261210-1";
 import { withKlineSeriesLock } from "../series-coordinator.js";
-import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
+import { requestGateJSON } from "../gate-request-scheduler.js?v=v10-kline-coordination-20261206-8";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -304,7 +304,7 @@ export function hasVerifiedCompletedHistory(task,meta,key,tf,rawRows){
   isVerifiedHistoryBoundary(meta,key,rows,tf);
  }
 
-export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
+export function createV10BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
  const LIFECYCLE_KEY="vegas-v9-backfill-lifecycle-v2";
  let resumeWindow=null;
@@ -328,7 +328,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   retryAt=due;
   retryTimer=setTimeout(()=>{retryTimer=0;retryAt=0;if(canSchedule())void start()},Math.max(0,due-Date.now()));
  }
- const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
+ const owner=globalThis.crypto?.randomUUID?.()||("v10-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
   async function runTask(task,backDB,marketDB,forceSourceAudit=false){

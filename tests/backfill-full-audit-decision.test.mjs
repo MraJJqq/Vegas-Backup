@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shouldRunFullHistoryAudit } from "../kline/backfill/v9-backfill-system.js";
+import { shouldRunFullHistoryAudit } from "../kline/backfill/v10-backfill-system.js";
 
 test("ordinary internal candle gaps use targeted repair without a full-history download", () => {
   assert.equal(shouldRunFullHistoryAudit({metadataCountMismatch:true,internalGapCount:2}), false);

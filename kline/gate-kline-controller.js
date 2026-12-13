@@ -1,7 +1,7 @@
-import { isValidHistoryBoundaryProof } from "./history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v9-local-kline-20261202-3";
+import { isValidHistoryBoundaryProof } from "./history-boundary-proof.js?v=v10-history-proof-20261206-1";
+import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v10-local-kline-20261202-3";
 import { withKlineSeriesLock } from "./series-coordinator.js";
-import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
+import { requestGateJSON } from "./gate-request-scheduler.js?v=v10-kline-coordination-20261206-8";
 const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=6;
 function emaRecordSignature(record){
  let a=2166136261,b=2246822519;

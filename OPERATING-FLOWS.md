@@ -1,4 +1,4 @@
-# VEGAS V9 — 最终运行架构
+# VEGAS V10 — 最终运行架构
 
 ## 五层最终架构
 
@@ -89,7 +89,7 @@ WebSocket重连只负责恢复实时订阅，不触发历史补齐。明确的�
 ## 6. 共享接口
 
 - 唯一品种目录：`modules/shared/instrument-catalog.js`。
-- Gate合约池：`modules/shared/universe-v9.js`。
+- Gate合约池：`modules/shared/universe-v10.js`。
 - 行情卡片报价接口：`window.updateQuotes`。
 - 行情卡片排序接口：`window.setCardOrder`。
 

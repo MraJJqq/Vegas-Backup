@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { captureViewportState, migrateLegacyViewportState, normalizeViewportState, resolveViewportRight, VIEWPORT_STORAGE_KEY } from "../kline/v9-viewport-state.js";
+import { captureViewportState, migrateLegacyViewportState, normalizeViewportState, resolveViewportRight, VIEWPORT_STORAGE_KEY } from "../kline/v10-viewport-state.js";
 
 await import("../modules/shared/instrument-catalog.js");
-const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe-v9.js");
+const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe-v10.js");
 const root = new URL("../", import.meta.url);
 const source = path => readFile(new URL(path, root), "utf8");
 
@@ -14,7 +14,7 @@ test("rolling cards start paused by default", async () => {
 });
 
 test("backfill skips completed history and performs source verification only when required", async () => {
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /shouldRunFullHistoryAudit\(\{invalidRowCount:invalidRawRows\.length,rowKeyMismatch,metadataBoundsMismatch,metadataCountMismatch,internalGapCount\}\)/);
   assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
@@ -24,7 +24,7 @@ test("backfill skips completed history and performs source verification only whe
   assert.match(backfill, /function resume\(\)[\s\S]*?start\("resume"\)/);
 });
 
-test("legacy V6 viewport state migrates into the V9 key without being discarded", () => {
+test("legacy V6 viewport state migrates into the V10 key without being discarded", () => {
   const values = new Map([["vegas-v6-kline-viewport-v2", JSON.stringify({ version: 2, barW: 11, anchorTime: 1700000000, anchorOffset: 0.25 })]]);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
   const migrated = migrateLegacyViewportState(storage);
@@ -66,7 +66,7 @@ test("instrument categories are explicit and preserve the remaining 12/4 groupin
 test("cards expose only batch quote updates and direct card ordering", async () => {
   const cards = await source("cards/rolling-cards.js");
   assert.match(cards, /window\.updateQuotes=function/);
-  assert.match(cards, /window\.V9_INSTRUMENT_CATALOG/);
+  assert.match(cards, /window\.V10_INSTRUMENT_CATALOG/);
   assert.doesNotMatch(cards, /V6_INSTRUMENT_CATALOG/);
   assert.match(cards, /window\.setCardOrder=function/);
   assert.doesNotMatch(cards, /window\.updateQuote\s*=/);
@@ -87,23 +87,30 @@ test("all top-level panel geometry is owned by the global full-screen system", a
   const full = await source("assets/css/full-screen-dynamic.css");
   const background = await source("background/background.css");
   assert.ok(full.includes("#background-layer{position:absolute;inset:0;z-index:0;pointer-events:none}"));
-  assert.ok(full.includes("--v9-safe-top:env(safe-area-inset-top,0px)"));
-  assert.ok(full.includes("#logo-frame{position:fixed;top:var(--v9-safe-top)"));
-  assert.ok(full.includes("#timeframe-frame{position:fixed!important;left:calc(2.5vw + var(--v9-safe-left))!important;bottom:calc(5vh + var(--v9-safe-bottom))!important;bottom:calc(5dvh + var(--v9-safe-bottom))!important;"));
-  assert.ok(full.includes("left:max(calc(2.5vw + var(--v9-safe-left)),6px)"));
-  assert.ok(full.includes("#pd-pen{top:calc(var(--v9-safe-top) + 5vh);top:calc(var(--v9-safe-top) + 5dvh)}"));
-  assert.ok(full.includes("#pd-trash{top:calc(var(--v9-safe-top) + 5vh + var(--b)*1.3);top:calc(var(--v9-safe-top) + 5dvh + var(--b)*1.3)}"));
+  assert.ok(full.includes("--v10-safe-top:env(safe-area-inset-top,0px)"));
+  assert.ok(full.includes("#logo-frame{position:fixed;top:var(--v10-safe-top)"));
+  assert.ok(full.includes("#timeframe-frame{position:fixed!important;left:calc(2.5vw + var(--v10-safe-left))!important;bottom:calc(5vh + var(--v10-safe-bottom))!important;bottom:calc(5dvh + var(--v10-safe-bottom))!important;"));
+  assert.ok(full.includes("left:max(calc(2.5vw + var(--v10-safe-left)),6px)"));
+  assert.ok(full.includes("#pd-pen{top:calc(var(--v10-safe-top) + 5vh);top:calc(var(--v10-safe-top) + 5dvh)}"));
+  assert.ok(full.includes("#pd-trash{top:calc(var(--v10-safe-top) + 5vh + var(--b)*1.3);top:calc(var(--v10-safe-top) + 5dvh + var(--b)*1.3)}"));
   assert.ok(background.includes("#background-layer{background:#07110D;}"));
   assert.doesNotMatch(background, /position:absolute|inset:0|z-index:/);
   assert.doesNotMatch(full, /#bottom-signal/);
 });
 
-test("logo consumes catalog-owned identity", async () => {
+test("logo consumes the standalone V10 catalog without V9 module bindings", async () => {
   const logo = await source("modules/logo/logo.js");
+  const catalog = await source("modules/shared/instrument-catalog.js");
+  const html = await source("modules/logo/logo.html");
+  assert.match(catalog, /root\.V10_INSTRUMENT_CATALOG=/);
+  assert.match(logo, /globalThis\.V10_INSTRUMENT_CATALOG/);
   assert.match(logo, /CATALOG\.map\(item=>\[item\.symbol/);
   assert.match(logo, /createLifecycleScope/);
   assert.match(logo, /lifecycle\.timeout/);
   assert.match(logo, /ROOT\+entry\[1\]/);
+  assert.doesNotMatch(logo, /V9|v9-/);
+  assert.match(html, /v10-static-20261210-01/);
+  assert.match(html, /v10-local-kline-20261207-01/);
 });
 
 test("restored five-period wheel keeps its original geometry, transparent surface and runtime bridge", async () => {
@@ -117,15 +124,15 @@ test("restored five-period wheel keeps its original geometry, transparent surfac
   assert.match(html, /VEGAS_TIMEFRAME_SET/);
   assert.match(html, /requestAnimationFrame\(tick\);\s*\}\)\(\);/);
   assert.doesNotMatch(html, /function wake\(\)/);
-  assert.match(full, /--v9-timeframe-ch:clamp\(34px,7vmin,72px\)/);
-  assert.match(full, /#timeframe-frame\{[^}]*left:calc\(2\.5vw \+ var\(--v9-safe-left\)\)!important[^}]*bottom:calc\(5dvh \+ var\(--v9-safe-bottom\)\)!important[^}]*z-index:2000!important/);
-  assert.match(full, /@supports not\(height:100dvh\)\{#timeframe-frame\{bottom:calc\(5vh \+ var\(--v9-safe-bottom\)\)!important\}\}/);
+  assert.match(full, /--v10-timeframe-ch:clamp\(34px,7vmin,72px\)/);
+  assert.match(full, /#timeframe-frame\{[^}]*left:calc\(2\.5vw \+ var\(--v10-safe-left\)\)!important[^}]*bottom:calc\(5dvh \+ var\(--v10-safe-bottom\)\)!important[^}]*z-index:2000!important/);
+  assert.match(full, /@supports not\(height:100dvh\)\{#timeframe-frame\{bottom:calc\(5vh \+ var\(--v10-safe-bottom\)\)!important\}\}/);
   assert.doesNotMatch(full, /#timeframe-frame\{[^}]*height:calc\(100vh/);
 });
 
 test("K-line host fills the viewport and both canvases share its geometry and viewport", async () => {
   const full = await source("assets/css/full-screen-dynamic.css");
-  const view = await source("kline/v9-kline-view.js");
+  const view = await source("kline/v10-kline-view.js");
   assert.match(full, /#app\{[^}]*position:relative/);
   assert.match(full, /#kline-host\{[^}]*position:absolute;inset:0;width:100%;height:100%/);
   assert.match(view, /host\.appendChild\(canvas\)/);
@@ -149,7 +156,7 @@ test("lifecycle scope disposes owned resources once, including child scopes", as
 });
 
 test("page lifecycle suspends and resumes once across visibility and BFCache events", async () => {
-  const { createPageLifecycle } = await import("../modules/shared/page-lifecycle-v9.js");
+  const { createPageLifecycle } = await import("../modules/shared/page-lifecycle-v10.js");
   const documentRef = new EventTarget(), windowRef = new EventTarget();
   documentRef.hidden = false;
   let suspended = 0, resumed = 0;
@@ -176,7 +183,7 @@ test("page lifecycle suspends and resumes once across visibility and BFCache eve
 test("operating-flow documentation matches the current catalog and card interfaces", async () => {
   const docs = await source("OPERATING-FLOWS.md").catch(() => source("docs/SIX-SYSTEMS.md"));
   assert.match(docs, /modules\/shared\/instrument-catalog\.js/);
-  assert.match(docs, /modules\/shared\/universe-v9\.js/);
+  assert.match(docs, /modules\/shared\/universe-v10\.js/);
   assert.doesNotMatch(docs, /gate-universe\.js/);
   assert.match(docs, /window\.updateQuotes/);
   assert.match(docs, /window\.setCardOrder/);
@@ -184,9 +191,9 @@ test("operating-flow documentation matches the current catalog and card interfac
 });
 
 test("restored drawing tools preserve last-release controls and rotation pointer cancellation", async () => {
-  const runtime = await source("modules/v9-runtime.js");
+  const runtime = await source("modules/v10-runtime.js");
   const full = await source("assets/css/full-screen-dynamic.css");
-  const drawing = await source("modules/drawing-tools/v9-drawing-tools.js");
+  const drawing = await source("modules/drawing-tools/v10-drawing-tools.js");
   assert.match(runtime, /drawingLayoutRefreshSecond=lifecycle\.animationFrame/);
   assert.match(runtime, /screen\?\.orientation/);
   assert.match(runtime, /function resumeRuntime\(\)[\s\S]*?refreshDrawingLayout\(\)/);
@@ -195,7 +202,7 @@ test("restored drawing tools preserve last-release controls and rotation pointer
   assert.match(drawing, /const WIDTH=9,HOLD_MS=450,COLOR=\[252,245,85\]/);
   assert.match(drawing, /function cancelInteractionPointers\(\)/);
   assert.match(drawing, /window\.addEventListener\("orientationchange",cancelInteractionPointers\)/);
-  assert.match(full, /#v9-drawing-tools\{[^}]*z-index:2500!important/);
+  assert.match(full, /#v10-drawing-tools\{[^}]*z-index:2500!important/);
   assert.match(full, /\.pd-btn\{--b:clamp\(44px,/);
 });
 
@@ -210,7 +217,7 @@ test("responsive layout contracts retain dynamic viewport and safe-area handling
 
 
 test("K-line touch gestures retain pan, pinch zoom and host interaction locking", async () => {
-  const view = await source("kline/v9-kline-view.js");
+  const view = await source("kline/v10-kline-view.js");
   assert.match(view, /pointerdown/);
   assert.match(view, /pointermove/);
   assert.match(view, /startPinch/);
@@ -228,7 +235,7 @@ test("all 15 catalog logos resolve to real local SVG assets", async () => {
 });
 
 test("timeframe iframe forwards K-line navigation and rotation pause keys to the host runtime", async () => {
-  const runtime = await source("modules/v9-runtime.js");
+  const runtime = await source("modules/v10-runtime.js");
   const timeframe = await source("modules/timeframe-switch/index.html");
   assert.match(timeframe, /k==='ArrowLeft'\|\|k==='ArrowRight'\|\|e\.code==='Space'/);
   assert.match(timeframe, /type:'VEGAS_KEYBOARD_ACTION'/);
@@ -240,7 +247,7 @@ test("timeframe iframe forwards K-line navigation and rotation pause keys to the
 });
 
 test("host, cards, timeframe and Logo retain their message integration contracts", async () => {
-  const runtime = await source("modules/v9-runtime.js");
+  const runtime = await source("modules/v10-runtime.js");
   const cards = await source("cards/rolling-cards.js");
   const timeframe = await source("modules/timeframe-switch/index.html");
   const logo = await source("modules/logo/logo.js");
@@ -272,7 +279,7 @@ test("host, cards, timeframe and Logo retain their message integration contracts
 });
 
 test("WebSocket reconnect restores subscriptions without triggering historical backfill", async () => {
-  const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
+  const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v10-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
   assert.match(manager,/if\(reconnected\)\{try\{onResync\(\{reconnected:true,subscriptions:plan\.length\}\)/);
@@ -300,7 +307,7 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
-  const runtime = await source("modules/v9-runtime.js");
+  const runtime = await source("modules/v10-runtime.js");
   assert.match(runtime, /300000/);
   assert.match(runtime, /api\.gateio\.ws\/api\/v4\/futures\/usdt\/tickers/);
   assert.match(runtime, /attempt<3/);
@@ -310,9 +317,9 @@ test("Gate quotes retain bounded foreground refresh and failure handling", async
 
 test("EMA renders from available local history while backfill continues", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const backfill = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
-  const overlay = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
-  const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
+  const backfill = await readFile(new URL("../kline/backfill/v10-backfill-system.js", import.meta.url), "utf8");
+  const overlay = await readFile(new URL("../kline/v10-vegas-ema.js", import.meta.url), "utf8");
+  const view = await readFile(new URL("../kline/v10-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
   assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
@@ -404,9 +411,9 @@ test("bottom signal display system and its orphaned modules are fully removed", 
 });
 
 
-test("V9 startup starts subscriptions and backfill without an all-series latest-data patrol", async () => {
-  const runtime = await source("modules/v9-runtime.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+test("V10 startup starts subscriptions and backfill without an all-series latest-data patrol", async () => {
+  const runtime = await source("modules/v10-runtime.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
   assert.match(startup, /runKlineMaintenance\(\)/);
   assert.doesNotMatch(startup, /controller\.refreshAll|createLocalInventory/, "startup must not launch a separate latest-data patrol");
@@ -427,7 +434,7 @@ test("V9 startup starts subscriptions and backfill without an all-series latest-
 
 test("K-line realtime writes and historical backfill share one per-series coordinator", async () => {
   const controller = await source("kline/gate-kline-controller.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   const coordinator = await source("kline/series-coordinator.js");
   const crossTabLocks = await source("kline/cross-tab-locks.js");
   assert.match(controller, /withKlineSeriesLock\(key,\(\)=>writeUnlocked/);
@@ -446,7 +453,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
 
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
   const controller = await source("kline/gate-kline-controller.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   assert.match(controller, /EMA_VERSION=6/);
   assert.match(controller, /newestCandleSnapshot:candleSnapshot\(rows\[rows\.length-1\]\)/);
   assert.match(controller, /export function isEmaCacheMetadataCompatible\(meta,rows,tf\)/);
@@ -460,7 +467,7 @@ test("historical candle mutations invalidate EMA metadata until a verified rebui
 });
 
 test("backfill no longer starts a competing periodic latest-candle patrol", async () => {
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   const start = backfill.slice(backfill.indexOf("async function start(reason="), backfill.indexOf("async function exportDiagnostics()"));
   assert.doesNotMatch(start, /startPostClosePatrol\(\)/);
   assert.doesNotMatch(backfill, /reconcileLatest|latest-open-sweep|post-close-reconciliation/);
@@ -468,7 +475,7 @@ test("backfill no longer starts a competing periodic latest-candle patrol", asyn
 });
 
 test("backfill in-memory merges also preserve the freshest Gate/WebSocket source", async () => {
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   assert.match(backfill, /const merge=\(\.\.\.groups\)=>\{const m=new Map\(\);for\(const rows of groups\)for\(const r of rows\|\|\[\]\)\{const old=m\.get\(r\.t\);if\(!old\|\|candleSourceWins\(r,old\)\)m\.set\(r\.t,r\)\}/);
   assert.match(backfill, /const mergePreserve=.*candleSourceWins\(row,old\)/);
   assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
@@ -476,8 +483,8 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 
 
 test("cache integrity mismatches request targeted serialized history repair", async () => {
-  const runtime = await source("modules/v9-runtime.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const runtime = await source("modules/v10-runtime.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="daily-native-refresh-failed"/);
   assert.match(runtime, /s\.key\):backfill\?\.requestRepair/);
   assert.match(await source("kline/gate-kline-controller.js"), /key,status:"websocket-resync-failed"/);
@@ -488,10 +495,10 @@ test("cache integrity mismatches request targeted serialized history repair", as
 });
  
 test("five-minute timer refreshes card quotes only while K-line maintenance remains startup/resume driven", async () => {
-  const runtime = await source("modules/v9-runtime.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const runtime = await source("modules/v10-runtime.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261212-03/);
+  assert.match(html, /modules\/v10-runtime\.js\?v=v10-20261213-01/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
@@ -512,13 +519,13 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
 
 
 test("all-series realtime subscriptions and historical backfill are the only K-line maintenance engines", async () => {
-  const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v9-backfill-system.js");
-  const runtime=await source("modules/v9-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
+  const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v10-backfill-system.js");
+  const runtime=await source("modules/v10-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
   assert.doesNotMatch(controller,/createLocalInventory|refreshAll|latest-patrol|latestPatrolOffset/,
     "the controller must not retain a second all-series latest-data patrol");
   assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/,
     "the controller must not contain a second historical queue");
-  assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
+  assert.match(backfill,/export function createV10BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
   assert.match(backfill,/meta\.latestGapStatus==="clear"/);
   assert.match(backfill,/meta\.cacheIntegrityStatus==="verified"&&meta\.structureVerified===true/);
   assert.match(backfill,/meta\.newestTimestamp>=expectedLatestCandleTimestamp\(tf\)/,
@@ -573,7 +580,7 @@ test("cross-tab Gate deduplication shares only active requests and never complet
 
 test("both K-line engines share one prioritized Gate request scheduler", async () => {
   const controller = await source("kline/gate-kline-controller.js");
-  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const backfill = await source("kline/backfill/v10-backfill-system.js");
   const scheduler = await source("kline/gate-request-scheduler.js");
   assert.match(controller, /requestGateJSON\(url/);
   assert.match(backfill, /requestGateJSON\(url/);

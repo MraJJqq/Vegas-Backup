@@ -1,4 +1,4 @@
-name: V9 CI
+name: V10 CI
 on:
   push:
     branches: [main]
@@ -27,4 +27,4 @@ jobs:
       - name: Run tests
         run: node --test tests/*.test.mjs
       - name: Validate source and assets
-        run: python3 tools/validate_v9.py
+        run: python3 tools/validate_v10.py

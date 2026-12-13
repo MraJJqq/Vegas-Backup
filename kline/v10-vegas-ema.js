@@ -1,4 +1,4 @@
-import { EMA_DEFS } from "./ema-engine.js?v=v9-local-kline-20261202-3";
+import { EMA_DEFS } from "./ema-engine.js?v=v10-local-kline-20261202-3";
 export function sameEmaCandleSeries(current,next,allowLatestOpenChange=false){if(!Array.isArray(current)||!Array.isArray(next)||current.length!==next.length)return false;return current.every((row,index)=>{const candidate=next[index];if(row?.t!==candidate?.t)return false;if(allowLatestOpenChange&&index===current.length-1)return true;return row?.o===candidate?.o&&row?.h===candidate?.h&&row?.l===candidate?.l&&row?.c===candidate?.c&&row?.v===candidate?.v})}
 export function createVegasEmaOverlay({canvas,view=null}={}){
  if(!(canvas instanceof HTMLCanvasElement))throw new TypeError("A canvas element is required");
