@@ -116,7 +116,7 @@ test("logo consumes the standalone V10 catalog without V9 module bindings", asyn
 test("restored five-period wheel keeps its original geometry, transparent surface and runtime bridge", async () => {
   const html = await source("modules/timeframe-switch/index.html");
   const full = await source("assets/css/full-screen-dynamic.css");
-  assert.match(html, /var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]/);
+  assert.match(html, /var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟔𝐇'\]/);
   assert.match(html, /background:transparent!important/);
   assert.match(html, /touch-action:none/);
   assert.match(html, /VEGAS_TIMEFRAME_CHANGE/);
