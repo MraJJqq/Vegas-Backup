@@ -12,8 +12,8 @@ function emaRecordSignature(record){
  return (a>>>0).toString(36)+":"+(b>>>0).toString(36);
 }
 function hasCurrentEmaPeriods(meta){return Array.isArray(meta?.periods)&&meta.periods.length===EMA_PERIODS.length&&EMA_PERIODS.every((period,index)=>meta.periods[index]===period)}
-const TIMEFRAMES=Object.freeze(["1H","2H","4H","8H","D"]);
-const MS=Object.freeze({"1H":3600000,"2H":7200000,"4H":14400000,"8H":28800000,"D":86400000});
+const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","6H"]);
+const MS=Object.freeze({"15m":900000,"30m":1800000,"1H":3600000,"4H":14400000,"6H":21600000});
 export const GATE_REQUEST_TIMEOUT_MS=15000;
 const PAGE=2000,API="https://api.gateio.ws/api/v4/futures/usdt";
 const sourceTimestamp=()=>{const wall=Date.now(),perf=globalThis.performance,high=Number(perf?.timeOrigin)+Number(perf?.now?.());return Number.isFinite(high)&&Math.abs(high-wall)<1000?high:wall+(Number(perf?.now?.())||0)/1e6};
@@ -30,7 +30,7 @@ export function twoHourRangeWindows(from,to,pageSize=PAGE){
  return windows;
 }
 // UTC+8 midnight is 16:00 UTC; align daily candle timestamps to that epoch offset.
-const timeframeOffsetSeconds=tf=>tf==="D"?16*3600:0;
+const timeframeOffsetSeconds=()=>0;
 export function isValidCandle(row,tf){
  const step=MS[tf]/1000,offset=timeframeOffsetSeconds(tf);
  if(!step||!row||!Number.isSafeInteger(row.t)||row.t<=0||(row.t-offset)%step!==0)return false;
@@ -844,9 +844,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return rows;
   }finally{requestControllers.delete(controller)}
  }
- async function fetchNativeDaily(c){
-  const url=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1d&limit=3&timezone=utc8";
-  return request(url,"D","latest",keyOf(c,"D"));
+ async function fetchNative6H(c){
+  const url=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=6h&limit=3";
+  return request(url,"6H","latest",keyOf(c,"6H"));
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
  function retainActiveRows(c,tf,rows){
@@ -858,38 +858,38 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return false;void deferEma;const w=frame?.contentWindow;if(!w)return false;const sourceRows=normalize(rows,tf),live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=normalize(live.length?merge(sourceRows.filter(row=>row.t!==live[0].t),live):sourceRows,tf),emaRows=emaCandlesForRender(sourceRows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues);if(hasEma){w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,emaValues,false)}else{w.setVegasEmaCandles?.([],{ },false);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,null,false)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf);return true}
  function current(token=selection){return !stopped&&token===selection}
  function scheduleDailyRefreshRetry(nextContract){
-  const key=keyOf(nextContract,"D");dailyRefreshFailures.add(key);
+  const key=keyOf(nextContract,"6H");dailyRefreshFailures.add(key);
   if(!canWork()||dailyRefreshRetryTimers.has(key))return;
   const attempt=(dailyRefreshRetryAttempts.get(key)||0)+1;dailyRefreshRetryAttempts.set(key,attempt);
   const delay=Math.min(300000,15000*2**Math.min(attempt-1,4));
-  const timer=setTimeout(()=>{dailyRefreshRetryTimers.delete(key);if(!canWork())return;void refreshNativeDaily(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",status:"daily-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))},delay);
+  const timer=setTimeout(()=>{dailyRefreshRetryTimers.delete(key);if(!canWork())return;void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"6h-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))},delay);
   dailyRefreshRetryTimers.set(key,timer);
-  onState({contract:nextContract,timeframe:"D",status:"daily-native-retry-scheduled",retryInMs:delay,attempt});
+  onState({contract:nextContract,timeframe:"D",status:"6h-native-retry-scheduled",retryInMs:delay,attempt});
  }
- async function refreshNativeDaily(nextContract){
-  const key=keyOf(nextContract,"D"),last=dailyRefreshAt.get(key)||0;
+ async function refreshNative6H(nextContract){
+  const key=keyOf(nextContract,"6H"),last=dailyRefreshAt.get(key)||0;
   if(Date.now()-last<60000)return true;
   if(dailyRefreshJobs.has(key))return dailyRefreshJobs.get(key);
   const job=(async()=>{
-   const fresh=await fetchNativeDaily(nextContract);
-   if(!fresh.length)throw new Error("Gate native UTC+8 daily candle request returned empty");
+   const fresh=await fetchNative6H(nextContract);
+   if(!fresh.length)throw new Error("Gate native 6H candle request returned empty");
    if(!canWork()){dailyRefreshFailures.add(key);return false;}
-   const persisted=await write(key,fresh,false,"daily-native-rest-update");
-   if(persisted!==true)throw new Error("Daily K-line cache persistence is pending");
-   const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"D");
-   const dailyGaps=findCandleGaps(rows,"D");
+   const persisted=await write(key,fresh,false,"6h-native-rest-update");
+   if(persisted!==true)throw new Error("6H K-line cache persistence is pending");
+   const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"6H");
+   const dailyGaps=findCandleGaps(rows,"6H");
    if(dailyGaps.length){if(!realtimeGapAlerts.has(key)){realtimeGapAlerts.add(key);onState({status:"cache-integrity-mismatch",key,contract:nextContract,timeframe:"D",gapCount:dailyGaps.length,gaps:dailyGaps.slice(0,5),source:"daily-native-refresh-history-check"});}}else realtimeGapAlerts.delete(key);
-   if(emaResult.status==="failed")throw new Error("Daily EMA cache update failed after native REST refresh");
-   if(contract===nextContract&&timeframe==="D"&&canWork()){
+   if(emaResult.status==="failed")throw new Error("6H EMA cache update failed after native REST refresh");
+   if(contract===nextContract&&timeframe==="6H"&&canWork()){
     candles=rows;loadedKey=key;
     complete=isHistorySnapshotVerified(snapshot,rows,"D");
     let emaValues=emaResult.values||null;
     if(emaResult.updated&&!emaValues){const db=await getDB();emaValues=db?await readEmaSeries(key,rows,db):null}
-    render(candles,selection,"D",emaValues||null,emaResult.deferred);
+    render(candles,selection,"6H",emaValues||null,emaResult.deferred);
    }
    dailyRefreshAt.set(key,Date.now());dailyRefreshFailures.delete(key);dailyRefreshRetryAttempts.delete(key);
    const retryTimer=dailyRefreshRetryTimers.get(key);if(retryTimer){clearTimeout(retryTimer);dailyRefreshRetryTimers.delete(key)}
-   onState({contract:nextContract,timeframe:"D",count:rows.length,status:"daily-native-rest-updated",emaVerified:emaResult.updated,emaDeferred:emaResult.deferred});
+   onState({contract:nextContract,timeframe:"D",count:rows.length,status:"6h-native-rest-updated",emaVerified:emaResult.updated,emaDeferred:emaResult.deferred});
    return true;
   })().catch(error=>{scheduleDailyRefreshRetry(nextContract);throw error}).finally(()=>dailyRefreshJobs.delete(key));
   dailyRefreshJobs.set(key,job);return job;
@@ -898,7 +898,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(resyncPromise)return resyncPromise;
   if(!canWork())return false;
   const run=(async()=>{
-  const native=[["1H","1h"],["4H","4h"],["8H","8h"]],jobs=[],series=[];
+  const native=[["15m","15m"],["30m","30m"],["1H","1h"],["4H","4h"]],jobs=[],series=[];
   for(const item of instruments){
    const nextContract=item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT");
    if(!nextContract)continue;
@@ -931,7 +931,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return resyncPromise;
  }
  async function ingestRealtime(nextContract,tf,rawRows){
-  if(stopped||!canWork()||!nextContract||!["1H","4H","8H","D"].includes(tf))return false;
+  if(stopped||!canWork()||!nextContract||!["15m","30m","1H","4H"].includes(tf))return false;
   // Gate WS exposes a native 1d feed without a timezone selector. Use its updates
   // as a realtime trigger, then fetch the native UTC+8 daily candle via REST;
   // never relabel a UTC0 daily OHLCV bar as a UTC+8 candle.
@@ -948,8 +948,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(contract===nextContract&&timeframe===tf){
    candles=loadedKey===key?retainActiveRows(nextContract,tf,merge(candles,incoming)):merge(incoming);
    loadedKey=key;
-  }else if(tf==="1H"&&contract===nextContract&&timeframe==="2H"){
-   twoHourHourly=merge(twoHourHourly,incoming).slice(-12);
   }
   scheduleWrite(key,incoming,false,"websocket-global-update");
   return true;
