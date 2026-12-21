@@ -61,17 +61,17 @@ test("sparse Gate range recovery processes more than twenty missing candles in b
  assert.deepEqual(result.map(row=>row.t),Array.from({length:27},(_,index)=>start+index*3600));
 });
 test("an empty single-candle Gate page is recovered from a wider aligned history window", async()=>{
- const oldFetch=globalThis.fetch,target=Date.UTC(2026,11,1)/1000+10*8*hour,requests=[];
+ const oldFetch=globalThis.fetch,target=Date.UTC(2026,11,1)/1000+10*6*hour,requests=[];
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
   requests.push({from,to});
-  if(to-from+1<=8*hour)return response([]);
-  return response([candle(target-8*hour),candle(target),candle(target+8*hour)]);
+  if(to-from+1<=6*hour)return response([]);
+  return response([candle(target-6*hour),candle(target),candle(target+6*hour)]);
  };
  try{
   const result=await fetchRange("SIM_USDT","6H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:6H");
   assert.deepEqual(result.map(row=>row.t),[target],"only the exact missing candle may be merged from the wider response");
-  assert.ok(requests.some(range=>range.to-range.from+1>8*hour),"targeted recovery must query neighboring history rather than repeat the empty one-candle request");
+  assert.ok(requests.some(range=>range.to-range.from+1>6*hour),"targeted recovery must query neighboring history rather than repeat the empty one-candle request");
  }finally{globalThis.fetch=oldFetch}
 });
 
