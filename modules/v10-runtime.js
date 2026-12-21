@@ -3,10 +3,10 @@ import { mountV10DrawingTools } from "./drawing-tools/v10-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v10.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v10.js";
 import { createV10KlineView } from "../kline/v10-kline-view.js?v=v10-ema-stale-while-revalidate-20261210-1";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v10-native-timeframes-20261221-01";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v10-native-timeframes-20261221-02";
 import { createV10BackfillSystem } from "../kline/backfill/v10-backfill-system.js?v=v10-backfill-gap-recovery-20261211-01";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v10-maintenance-cleanup-20261211-02";
-import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v10-gate-ws-native-d-20261210-1";
+import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v10-gate-ws-native-8h-20261221-01";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v10-local-kline-20261207-01";
 
 const lifecycle=createLifecycleScope();
@@ -20,7 +20,7 @@ let timeframe="4H",destroyed=false,logoIndex=0,rotationTimer=null,transitionTime
 let transitionActive=false,activeTarget=null,queuedTarget=null,transitionRun=0;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
-try{let saved=localStorage.getItem(STORAGE);if(!["15m","30m","1H","4H","6H"].includes(saved)){const legacy=localStorage.getItem("vegas-v6-selected-timeframe");if(["15m","30m","1H","4H","6H"].includes(legacy)){saved=legacy;localStorage.setItem(STORAGE,saved)}}if(["15m","30m","1H","4H","6H"].includes(saved))timeframe=saved}catch(_){}
+try{let saved=localStorage.getItem(STORAGE);if(!["15m","30m","1H","4H","8H"].includes(saved)){const legacy=localStorage.getItem("vegas-v6-selected-timeframe");if(["15m","30m","1H","4H","8H"].includes(legacy)){saved=legacy;localStorage.setItem(STORAGE,saved)}}if(["15m","30m","1H","4H","8H"].includes(saved))timeframe=saved}catch(_){}
 let sessionQueue=[...createSessionQueue()],previous="";
 try{previous=localStorage.getItem(RANDOM_START)||"";if(!previous){const legacy=localStorage.getItem("vegas-v6-last-random-start")||"";if(INSTRUMENTS.some(item=>item.symbol===legacy)){previous=legacy;localStorage.setItem(RANDOM_START,legacy)}}}catch(_){}
 const firstIndex=sessionQueue.findIndex(item=>item.symbol!==previous);
@@ -81,7 +81,7 @@ lifecycle.listen(document,"keydown",event=>{
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
 let backfill=null,maintenance=null,subscriptionManager=null;
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed"||s.status==="6h-native-refresh-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
 backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
 subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:()=>{void controller.resyncLatest()},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
@@ -173,7 +173,7 @@ function requestTransition(patch){
  beginTransition(next);
 }
 function switchTimeframe(next){
- if(!["15m","30m","1H","4H","6H"].includes(next))return;
+ if(!["15m","30m","1H","4H","8H"].includes(next))return;
  if(next===desiredTarget().timeframe)return;
  try{localStorage.setItem(STORAGE,next)}catch(_){}
  requestTransition({timeframe:next});
