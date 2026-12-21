@@ -4,7 +4,7 @@ const CATALOG=globalThis.V10_INSTRUMENT_CATALOG;
 if(!Array.isArray(CATALOG)||CATALOG.length!==15)throw new Error("V10 instrument catalog unavailable");
 const LOGOS=Object.freeze(Object.fromEntries(CATALOG.map(item=>[item.symbol,[item.logo,item.logoGroup]])));
 const ROOT="../../assets/logos/";
-const TIMEFRAME_MS=Object.freeze({"15m":900000,"30m":1800000,"1H":3600000,"4H":14400000,"6H":21600000});
+const TIMEFRAME_MS=Object.freeze({"15m":900000,"30m":1800000,"1H":3600000,"4H":14400000,"8H":28800000});
 let intervalMs=TIMEFRAME_MS["4H"];
 const brand=document.getElementById("logo-brand"),image=document.getElementById("logo-image"),label=document.getElementById("logo-symbol"),countdown=document.getElementById("logo-countdown");
 let current="",pending=null,transitioning=false,clockTimer=null;
