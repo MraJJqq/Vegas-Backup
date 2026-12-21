@@ -297,9 +297,8 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/(?:const|let) writeResult=await flushPendingWrites\(\)/);
   assert.match(controller,/status:ok\?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete"/);
   assert.match(controller,/failedKeys\.push\(key\)/);
-  assert.match(controller,/source:"daily-native-refresh-history-check"/);
-  assert.match(controller,/source:"realtime-2h-aggregation-history-check"/);
-  assert.match(controller,/timeframe:"2H",key:twoHourKey/);
+  assert.match(controller,/source:"6h-native-refresh-history-check"/);
+  assert.match(controller,/source:"realtime-continuity-check"/);
   assert.match(controller,/pendingWriteCount>0\?pendingWriteCount:0/);
   assert.match(controller,/pendingWriteCount,persisted:writeResult\?\.ok===true&&pendingWriteCount===0/);
   assert.match(controller,/if\(resyncPromise\)return resyncPromise/);
@@ -341,7 +340,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
   assert.match(controller, /Full signatures, source compatibility and rebuilds run after the paired cache display/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
-  assert.match(controller, /timezone=utc8/);
+  assert.match(controller, /interval=6h/);
   assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
   assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
   const ingest=controller.match(/async function ingestRealtime\([\s\S]*?\n async function reconcileBackfillUpdate/);
@@ -354,7 +353,7 @@ test("EMA renders from available local history while backfill continues", async 
     "realtime K-line and EMA must be submitted after the same persisted update");
   assert.doesNotMatch(controller, /aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
   assert.doesNotMatch(controller, /aggregateDailyLive\(dailyHourly\)/);
-  assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
+  assert.doesNotMatch(controller, /timeframe==="2H"\)twoHourHourly/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /setVegasEmaCandles\?\.\(\[\],\{\s*\},false\);w\.setCandles/);
   assert.doesNotMatch(controller, /preserveExisting=!hasEma&&sameEmaSeries|setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
@@ -535,14 +534,11 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
     "explicit repair may bypass verified-history skipping only for its target series");
   assert.match(backfill,/reason==="resume"&&prev\?\.status==="completed"/,
     "resume must preserve completed history tasks and only continue unfinished work");
-  assert.match(backfill,/const sourcePlan=selectedPlan\.filter\(task=>task\.timeframe==="1H"\|\|task\.timeframe==="2H"\)/,
-    "resume must verify 2H sources only for series selected by the timestamp-window gap scan");
-  assert.match(backfill,/async function verifyTwoHourSources\([\s\S]*?canContinue=\(\)=>true/);
-  assert.match(backfill,/verifyTwoHourSources\(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork\)/,
-    "2H source verification must stop when the page becomes hidden");
+  assert.match(backfill,/const TF=Object\.freeze\(\["15m","30m","1H","4H","6H"\]\)/);
+  assert.match(backfill,/const INTERVAL=Object\.freeze\(\{"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"\}\)/);
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
-  assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
-  assert.match(controller,/if\(tf==="D"\)[\s\S]*?refreshNativeDaily\(nextContract\)/);
+  assert.match(manager,/\[\["15m","15m"\],\["30m","30m"\],\["1h","1H"\],\["4h","4H"\]\]/);
+  assert.match(controller,/if\(tf==="1H"\)void refreshNative6H\(nextContract\)/);
   assert.doesNotMatch(controller,/async function updateLatest\(|async function repairGaps\(/);
   assert.match(controller,/aggregate2HLive|twoHourHourly/);
   assert.match(manager,/buildGateSubscriptionPlan/);
@@ -564,7 +560,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(runtime,/maintenance\.run\("manual-refresh","gate-usdt:"\+state\.contract\+":"\+state\.timeframe\)/);
   assert.match(runtime,/maintenance\.run\("open"\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
-  assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
+  assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["15m","30m","1H","4H","6H"\]\)/);
   const config=await source("modules/shared/config.js");
   assert.match(config,/instrumentCount:11/);
 });
@@ -591,5 +587,5 @@ test("both K-line engines share one prioritized Gate request scheduler", async (
   assert.match(scheduler, /withKlineNamedLock/);
   assert.match(scheduler, /return subscribe\(existing, signal\)/);
   assert.match(controller, /keyOf\(c,"1H"\)/);
-  assert.match(backfill, /tf==="2H"\?"1H":tf/);
+  assert.match(backfill, /const INTERVAL=Object\.freeze\(\{"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"\}\)/);
 });
