@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { EMA_PERIODS, calculateVegasEma } from "../kline/ema-engine.js";
 import { calculateEmaRows, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
-const TIMEFRAMES = ["15m", "30m", "1H", "4H", "6H"];
-const STEP_SECONDS = { "15m": 900, "30m": 1800, "1H": 3600, "4H": 14400, "6H": 21600 };
+const TIMEFRAMES = ["15m", "30m", "1H", "4H", "8H"];
+const STEP_SECONDS = { "15m": 900, "30m": 1800, "1H": 3600, "4H": 14400, "8H": 28800 };
 
 test("unclosed candles never enter EMA calculations for any supported timeframe", () => {
   const now = Date.parse("2026-12-06T12:34:56Z");
