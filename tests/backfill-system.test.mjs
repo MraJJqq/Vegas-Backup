@@ -69,7 +69,7 @@ test("an empty single-candle Gate page is recovered from a wider aligned history
   return response([candle(target-6*hour),candle(target),candle(target+6*hour)]);
  };
  try{
-  const result=await fetchRange("SIM_USDT","6H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:6H");
+  const result=await fetchRange("SIM_USDT","8H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:8H");
   assert.deepEqual(result.map(row=>row.t),[target],"only the exact missing candle may be merged from the wider response");
   assert.ok(requests.some(range=>range.to-range.from+1>6*hour),"targeted recovery must query neighboring history rather than repeat the empty one-candle request");
  }finally{globalThis.fetch=oldFetch}
@@ -128,7 +128,7 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
  marketTx.objectStore("seriesMeta").put({id:hourlyKey,historyComplete:false,historyBoundaryReached:false,candleCount:0,oldestTimestamp:null,newestTimestamp:null,requestStatus:"history-gap-pending"});
  await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
  const backTx=back.transaction(["tasks"],"readwrite"),store=backTx.objectStore("tasks");
- for(const tf of ["15m","30m","1H","4H","6H"]){
+ for(const tf of ["15m","30m","1H","4H","8H"]){
   const id="gate-usdt:"+contract+":"+tf;
   store.put({id,key:id,symbol:"SIM",contract,timeframe:tf,status:tf==="2H"?"completed":"failed",attempt:1,nextRetryAt:Date.now()+60000,historyCursor:null,updatedAt:Date.now()});
  }
@@ -136,7 +136,7 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
  market.close();back.close();return {twoHourKey:key};
 }
 async function seed(){
- const keys=["15m","30m","1H","4H","6H"].map(tf=>"gate-usdt:SIM_USDT:"+tf),cleanupMarket=await openMarketDB();
+ const keys=["15m","30m","1H","4H","8H"].map(tf=>"gate-usdt:SIM_USDT:"+tf),cleanupMarket=await openMarketDB();
  await clearMarketSeries(cleanupMarket,keys);cleanupMarket.close();
  const cleanupBackfill=await openBackfillDB(),cleanupTx=cleanupBackfill.transaction(["tasks","staging"],"readwrite");
  for(const key of keys){cleanupTx.objectStore("tasks").delete(key);const req=cleanupTx.objectStore("staging").index("series").getAll(key);req.onsuccess=()=>{for(const row of req.result||[])cleanupTx.objectStore("staging").delete(row.id)}}
@@ -348,7 +348,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
   if(url.searchParams.has("from"))return Promise.resolve(response([]));
   const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
   if(interval==="1h")return Promise.resolve(response(Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour))));
-  const tf=({"15m":"15m","30m":"30m","1h":"1H","4h":"4H","6h":"6H"})[interval],step=({"15m":900,"30m":1800,"1H":3600,"4H":14400,"6H":21600})[tf],expected=expectedLatestCandleTimestamp(tf,now);
+  const tf=({"15m":"15m","30m":"30m","1h":"1H","4h":"4H","8h":"8H"})[interval],step=({"15m":900,"30m":1800,"1H":3600,"4H":14400,"8H":28800})[tf],expected=expectedLatestCandleTimestamp(tf,now);
   return Promise.resolve(response([candle(expected-2*step),candle(expected-step),candle(expected)]));
  };
  try{
@@ -382,7 +382,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
 
 test("failed tasks respect retry backoff unless an explicit repair is requested",async()=>{
  const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
- const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:6H",retryAt=Date.now()+120000;
+ const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
  await clearMarketSeries(market,[completeKey,deferredKey]);
  const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite");
  marketTx.objectStore("candleRows").put({id:completeKey+"|"+t,series:completeKey,t,o:100,h:103,l:99,c:101,v:5});
@@ -392,7 +392,7 @@ test("failed tasks respect retry backoff unless an explicit repair is requested"
  await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
  const taskTx=back.transaction(["tasks"],"readwrite");
  taskTx.objectStore("tasks").put({id:completeKey,key:completeKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"4H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
- taskTx.objectStore("tasks").put({id:deferredKey,key:deferredKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"6H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
+ taskTx.objectStore("tasks").put({id:deferredKey,key:deferredKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"8H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
  await new Promise((resolve,reject)=>{taskTx.oncomplete=resolve;taskTx.onerror=taskTx.onabort=()=>reject(taskTx.error)});
  market.close();back.close();
  const events=[],requests=[],oldFetch=globalThis.fetch;
@@ -403,10 +403,10 @@ test("failed tasks respect retry backoff unless an explicit repair is requested"
   await system.start();
   assert.ok(events.some(event=>event.status==="backfill-series-retry-deferred"&&event.key===completeKey));
   assert.ok(events.some(event=>event.status==="backfill-series-retry-deferred"&&event.key===deferredKey));
-  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=6h")),"not-yet-due failed series must not be requested");
+  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=8h")),"not-yet-due failed series must not be requested");
   Date.now=()=>retryAt+1;
   await system.start();
-  assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=6h")),"both failed series become eligible when their retry time is reached");
+  assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed series become eligible when their retry time is reached");
   assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed when the failed task becomes eligible");
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
@@ -419,7 +419,7 @@ test("failed tasks respect retry backoff unless an explicit repair is requested"
 
 test("one local cache read failure is isolated to its series and does not abort the full patrol", async()=>{
  const contract="FAULT_USDT",events=[],market=await openMarketDB(),back=await openBackfillDB();
- const tasks=["15m","30m","1H","4H","6H"].map(timeframe=>{
+ const tasks=["15m","30m","1H","4H","8H"].map(timeframe=>{
   const key="gate-usdt:"+contract+":"+timeframe;
   return {id:key,key,symbol:"FAULT",contract,timeframe,status:"failed",attempt:1,nextRetryAt:Date.now()+120000,historyCursor:null};
  });
