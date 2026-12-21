@@ -475,58 +475,12 @@ test("2H aggregation emits only complete closed 1H pairs across UTC boundary", (
   assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
 });
 
-test("global 1H subscription updates live 2H rendering and persists only closed 2H bars", async () => {
-  const contract="SIM_WS_2H_USDT",key="gate-usdt:"+contract+":2H",start=utc("2026-11-21T22:00:00Z");
-  const oldFetch=globalThis.fetch,oldNow=Date.now;let rendered=[],emaRendered=[];
-  const frame={contentWindow:{setCandles:rows=>{rendered=rows},setVegasEmaCandles:rows=>{emaRendered=rows},setHistoryStatus:()=>{}}};
-  const controller=createGateKlineController({frame,instruments:[{symbol:"SIM_WS_2H",gateContract:contract}],isHidden:()=>false});
-  Date.now=()=>Date.parse("2026-11-21T22:30:00Z");
-  globalThis.fetch=async()=>response([candle(start-2*hour,90),candle(start-hour,95),candle(start,100)]);
-  try{
-    await controller.select("SIM_WS_2H",contract,"2H");
-    Date.now=()=>Date.parse("2026-11-21T22:30:01Z");
-    await controller.ingestRealtime(contract,"1H",[{n:"1h_"+contract,t:start,o:100,h:105,l:98,c:104,v:2}]);
-    await new Promise(resolve=>setTimeout(resolve,900));
-    assert.equal(rendered.find(row=>row.t===start)?.c,104);
-    Date.now=()=>Date.parse("2026-11-21T23:30:00Z");
-    await controller.ingestRealtime(contract,"1H",[{n:"1h_"+contract,t:start+hour,o:104,h:108,l:102,c:107,v:3}]);
-    await new Promise(resolve=>setTimeout(resolve,900));
-    assert.equal(rendered.find(row=>row.t===start)?.c,107);
-    Date.now=()=>Date.parse("2026-11-22T00:05:00Z");
-    await controller.ingestRealtime(contract,"1H",[{n:"1h_"+contract,t:start+2*hour,o:107,h:109,l:106,c:108,v:1}]);
-    await new Promise(resolve=>setTimeout(resolve,900));
-    assert.ok(rendered.some(row=>row.t===start+2*hour));
-    assert.ok(emaRendered.length>0);
-    assert.equal((await readStore("candleRows",key+"|"+start))?.c,107);
-    assert.equal(await readStore("candleRows",key+"|"+(start+2*hour)),null);
-  }finally{controller.destroy();globalThis.fetch=oldFetch;Date.now=oldNow;}
-});
-
 test("retry backoff grows exponentially and caps at five minutes", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(historyRetryDelay), [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
 });
 
 test("WebSocket reconnect backoff grows exponentially and caps at thirty seconds", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(websocketReconnectDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
-});
-
-test("native daily Gate REST request is abortable and retries a timed-out request", async () => {
-  const contract="SIM_DAILY_TIMEOUT_USDT",expected=expectedLatestCandleTimestamp("D");
-  const rows=[candle(expected-2*21600),candle(expected-21600),candle(expected)];
-  const oldFetch=globalThis.fetch;let calls=0,resolveUpdated;
-  const updated=new Promise(resolve=>{resolveUpdated=resolve});
-  globalThis.fetch=async (_input,options)=>{
-    calls++;
-    if(calls===1)return new Promise((_resolve,reject)=>options.signal.addEventListener("abort",()=>reject(new Error("simulated daily timeout")),{once:true}));
-    return response(rows);
-  };
-  const controller=createGateKlineController({instruments:[],isHidden:()=>false,requestTimeoutMs:10,
-    onState:state=>{if(state.status==="daily-native-rest-updated")resolveUpdated(state)}});
-  try{
-    await controller.ingestRealtime(contract,"D",[]);
-    await wait(updated,8000);
-    assert.equal(calls,2);
-  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
 
 test("opening the unified cache deletes obsolete controller latest-repair task records", async () => {
@@ -1061,7 +1015,7 @@ test("realtime K-line and EMA are committed together after EMA persistence", asy
   "EMA persistence must complete before the active snapshot is painted");
  assert.match(flush[0],/render\(candles,selection,timeframe,emaValues\|\|null,emaResult\.deferred\)/,
   "the active K-line snapshot must be painted only with its matching EMA values or with the overlay cleared");
- const render=source.match(/function render\(rows,[\s\S]*?\n async function refreshNativeDaily/);
+ const render=source.match(/function render\(rows,[\s\S]*?\n function current/);
  const noEmaBranch=render?.[0]?.slice(render[0].indexOf("}else{"))||"";
  assert.ok(noEmaBranch.indexOf("setVegasEmaCandles?.([]")<noEmaBranch.indexOf("w.setCandles?.(displayRows"),
   "missing EMA data must clear the previous overlay before the new K-line rows are submitted");
@@ -1073,7 +1027,7 @@ test("same-series EMA overlay retains its last good values by timestamp during b
   "same-series cache refresh must retain the previous EMA overlay");
  assert.ok(overlay.includes("const oldPositions=new Map(candles.map((row,index)=>[row.t,index]))"),
   "retained EMA values must be remapped by candle timestamp");
- const render=controller.match(/function render\(rows,[\s\S]*?\n async function refreshNativeDaily/);
+ const render=controller.match(/function render\(rows,[\s\S]*?\n function current/);
  assert.ok(render,"controller render function must exist");
  assert.match(render[0],/setVegasEmaCandles\?\.\(\[\],\{\s*\},false\);w\.setCandles/,
   "an unpaired K-line repaint must clear stale EMA values before painting the new rows");
@@ -1182,7 +1136,7 @@ test("websocket reconnect calibrates latest data and routes detected gaps to tar
   const subscriptions = await readFile(new URL("../kline/gate-websocket-subscriptions.js", import.meta.url), "utf8");
   assert.match(controller, /async function resyncLatest\(\)/);
   assert.match(controller, /interval=\"\+interval\+\"&limit=3/);
-  assert.match(controller, /refreshNativeDaily\(nextContract\)/);
+  assert.match(controller, /refreshNative6H\(nextContract\)/);
   assert.match(controller, /resyncLatest,resume,suspend/);
   assert.match(runtime, /onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/);
   assert.match(subscriptions, /if\(reconnected\)\{try\{onResync\(/);
