@@ -20,7 +20,7 @@ let timeframe="4H",destroyed=false,logoIndex=0,rotationTimer=null,transitionTime
 let transitionActive=false,activeTarget=null,queuedTarget=null,transitionRun=0;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
-try{let saved=localStorage.getItem(STORAGE);if(!["1H","2H","4H","8H","D"].includes(saved)){const legacy=localStorage.getItem("vegas-v6-selected-timeframe");if(["1H","2H","4H","8H","D"].includes(legacy)){saved=legacy;localStorage.setItem(STORAGE,saved)}}if(["1H","2H","4H","8H","D"].includes(saved))timeframe=saved}catch(_){}
+try{let saved=localStorage.getItem(STORAGE);if(!["15m","30m","1H","4H","6H"].includes(saved)){const legacy=localStorage.getItem("vegas-v6-selected-timeframe");if(["15m","30m","1H","4H","6H"].includes(legacy)){saved=legacy;localStorage.setItem(STORAGE,saved)}}if(["15m","30m","1H","4H","6H"].includes(saved))timeframe=saved}catch(_){}
 let sessionQueue=[...createSessionQueue()],previous="";
 try{previous=localStorage.getItem(RANDOM_START)||"";if(!previous){const legacy=localStorage.getItem("vegas-v6-last-random-start")||"";if(INSTRUMENTS.some(item=>item.symbol===legacy)){previous=legacy;localStorage.setItem(RANDOM_START,legacy)}}}catch(_){}
 const firstIndex=sessionQueue.findIndex(item=>item.symbol!==previous);
@@ -173,7 +173,7 @@ function requestTransition(patch){
  beginTransition(next);
 }
 function switchTimeframe(next){
- if(!["1H","2H","4H","8H","D"].includes(next))return;
+ if(!["15m","30m","1H","4H","6H"].includes(next))return;
  if(next===desiredTarget().timeframe)return;
  try{localStorage.setItem(STORAGE,next)}catch(_){}
  requestTransition({timeframe:next});
@@ -269,4 +269,4 @@ if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,
 void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance();subscriptionManager.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V10Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>{const state=controller.state;return maintenance.run("manual-refresh","gate-usdt:"+state.contract+":"+state.timeframe)},exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get maintenanceState(){const backfillState=backfill.state,maintenanceState=maintenance.state;return Object.freeze({known:true,backfillRunning:backfillState.running,backfillPaused:backfillState.paused,backfillRetryPending:backfillState.retryPending,backfillRetryAt:backfillState.retryAt,maintenanceRunning:maintenanceState.running,maintenancePending:maintenanceState.pendingRun,maintenanceSuspended:maintenanceState.suspended,destroyed:maintenanceState.destroyed})},get state(){return controller.state;}});
 
-console.info("[VEGAS V10] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
+console.info("[VEGAS V10] mounted",INSTRUMENTS.length,"Gate K-line + 5 native timeframes + local cards");
