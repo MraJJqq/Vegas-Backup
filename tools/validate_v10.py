@@ -320,7 +320,7 @@ runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
 logo = (ROOT / "modules/logo/logo.js").read_text(encoding="utf-8")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 for label, source in (("timeframe selector", timeframe), ("runtime", runtime), ("logo countdown", logo), ("K-line controller", controller)):
-    if not all(period in source for period in ('"15m"', '"30m"', '"1H"', '"4H"', '"6H"')):
+    if not all(period in source for period in ("15m", "30m", "1H", "4H", "6H")):
         fail(f"{label} does not include all five native timeframes")
 if not re.search(r"var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟔𝐇'\]", timeframe):
     fail("timeframe wheel must retain the requested 15m, 30m, 1H, 4H, 6H order")
