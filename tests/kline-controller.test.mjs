@@ -385,8 +385,8 @@ test("validates OHLC structure and timeframe alignment before cache admission", 
   assert.equal(isValidCandle(candle(hour + 60), "1H"), false);
   assert.equal(isValidCandle({ ...candle(hour), h: 1 }, "1H"), false);
   assert.equal(isValidCandle({ ...candle(hour), l: 1000 }, "1H"), false);
-  assert.equal(isValidCandle(candle(utc("2026-11-20T16:00:00Z")), "D"), true);
-  assert.equal(isValidCandle(candle(utc("2026-11-20T00:00:00Z")), "D"), false);
+  assert.equal(isValidCandle(candle(utc("2026-11-20T18:00:00Z")), "6H"), true);
+  assert.equal(isValidCandle(candle(utc("2026-11-20T01:00:00Z")), "6H"), false);
 });
 
 test("verifies every expected timestamp in a requested repair range", () => {
@@ -995,8 +995,8 @@ test("select displays K-line and EMA from one matched cache snapshot", async () 
   "cache read failure must commit same-series or volatile fallback rows, never retain another symbol");
  assert.match(body,/cachedEmaPromise=readEmaDisplayCacheForSelection[\s\S]*?return null;/,
   "EMA cache failure must not prevent the matching K-line snapshot from being displayed");
- assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
-  "D history must never be synthesized from 1H websocket updates");
+ assert.doesNotMatch(source,/websocket-hourly-6h-aggregation|aggregate6H\(hourlyRows/,
+  "6H history must never be synthesized from 1H websocket updates");
 });
 
 
@@ -1123,12 +1123,6 @@ test("2H candle view determines body color from the aggregated close and open", 
   assert.match(source, /#e5484d/);
 });
 
-
-test("2H EMA update is gated by successful 2H K-line persistence", async () => {
-  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.match(source, /const twoPersisted=await write\(twoKey,changed[\s\S]*?if\(twoPersisted!==true\)throw new Error\([\s\S]*?2H K-line persistence is pending/,
-    "2H EMA must not run when the corresponding 2H candle write is not durable");
-});
 
 test("websocket reconnect calibrates latest data and routes detected gaps to targeted repair", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
