@@ -359,7 +359,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /preserveExisting=!hasEma&&sameEmaSeries|setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
-  assert.match(controller, /async function refreshNativeDaily\(nextContract\)/);
+  assert.match(controller, /async function refreshNative6H\(nextContract\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
@@ -484,7 +484,7 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v10-runtime.js");
   const backfill = await source("kline/backfill/v10-backfill-system.js");
-  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="daily-native-refresh-failed"/);
+  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="6h-native-refresh-failed"/);
   assert.match(runtime, /s\.key\):backfill\?\.requestRepair/);
   assert.match(await source("kline/gate-kline-controller.js"), /key,status:"websocket-resync-failed"/);
   assert.doesNotMatch(runtime, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
