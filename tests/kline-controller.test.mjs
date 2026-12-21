@@ -147,7 +147,7 @@ test("EMA reuse rejects changed closed candles and only tolerates the latest ope
 });
 
 test("2H live K-line display keeps the EMA overlay input on the non-live EMA series", () => {
-  const emaRows = [candle(7200), candle(14400)], displayRows = [...emaRows, candle(21600)];
+  const emaRows = [candle(7200), candle(14400)], displayRows = [...emaRows, candle(28800)];
   assert.equal(emaCandlesForRender(emaRows, displayRows, true), emaRows,
     "2H live aggregate rendering must validate and pass the same rows to the EMA overlay");
   assert.equal(emaCandlesForRender(emaRows, displayRows, false), displayRows,
@@ -185,21 +185,21 @@ test("builds a unique full-universe patrol plan for all 22 instruments and five 
   const instruments = Array.from({ length: 22 }, (_, index) => ({
     symbol: "SIM" + index, gateContract: "SIM" + index + "_USDT"
   }));
-  const plan = buildPatrolPlan(instruments, "SIM7", "6H");
+  const plan = buildPatrolPlan(instruments, "SIM7", "8H");
   assert.equal(plan.length, 110);
   assert.equal(new Set(plan.map(task => task.key)).size, 110);
-  assert.deepEqual(plan.slice(0, 5).map(task => task.timeframe), ["6H", "15m", "30m", "1H", "4H"]);
+  assert.deepEqual(plan.slice(0, 5).map(task => task.timeframe), ["8H", "15m", "30m", "1H", "4H"]);
   assert.equal(plan[0].symbol, "SIM7");
   assert.equal(plan[0].contract, "SIM7_USDT");
   assert.equal(plan[5].symbol, "SIM0");
-  assert.ok(plan.every(task => ["15m", "30m", "1H", "4H", "6H"].includes(task.timeframe)));
+  assert.ok(plan.every(task => ["15m", "30m", "1H", "4H", "8H"].includes(task.timeframe)));
 });
 
-test("native 6H candles align to six-hour UTC boundaries", () => {
+test("native 8H candles align to eight-hour UTC boundaries", () => {
   const first = candle(utc("2026-11-20T16:00:00Z")), second = candle(utc("2026-11-21T16:00:00Z"));
-  assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T06:00:00Z"))],"6H").length,0);
-  assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T12:00:00Z"))],"6H").length,1);
-  assert.equal(expectedLatestCandleTimestamp("6H",Date.parse("2026-11-21T11:05:00Z")),utc("2026-11-21T00:00:00Z"));
+  assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T06:00:00Z"))],"8H").length,0);
+  assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T12:00:00Z"))],"8H").length,1);
+  assert.equal(expectedLatestCandleTimestamp("8H",Date.parse("2026-11-21T11:05:00Z")),utc("2026-11-21T00:00:00Z"));
 });
 test("empty IndexedDB cache initializes keyed metadata on the first realtime write", async () => {
  const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",current=Math.floor(Date.now()/3600000)*3600;
@@ -385,8 +385,8 @@ test("validates OHLC structure and timeframe alignment before cache admission", 
   assert.equal(isValidCandle(candle(hour + 60), "1H"), false);
   assert.equal(isValidCandle({ ...candle(hour), h: 1 }, "1H"), false);
   assert.equal(isValidCandle({ ...candle(hour), l: 1000 }, "1H"), false);
-  assert.equal(isValidCandle(candle(utc("2026-11-20T18:00:00Z")), "6H"), true);
-  assert.equal(isValidCandle(candle(utc("2026-11-20T01:00:00Z")), "6H"), false);
+  assert.equal(isValidCandle(candle(utc("2026-11-20T18:00:00Z")), "8H"), true);
+  assert.equal(isValidCandle(candle(utc("2026-11-20T01:00:00Z")), "8H"), false);
 });
 
 test("verifies every expected timestamp in a requested repair range", () => {
@@ -404,7 +404,7 @@ test("rejects off-grid and non-integral candle timestamps", () => {
 
 test("computes the exact latest required timestamp for all five timeframes", () => {
   const now = Date.parse("2026-11-21T14:05:00Z");
-  for (const [tf, step] of [["15m",900],["30m",1800],["1H",3600],["4H",14400],["6H",21600]]) {
+  for (const [tf, step] of [["15m",900],["30m",1800],["1H",3600],["4H",14400],["8H",28800]]) {
     const offset = 0;
     const expected = Math.floor((Math.floor(now / 1000) - offset) / step) * step + offset - step;
     assert.equal(expectedLatestCandleTimestamp(tf, now), expected, tf);
@@ -413,7 +413,7 @@ test("computes the exact latest required timestamp for all five timeframes", () 
 
 test("checks latest closed-candle coverage across all five timeframes", () => {
   const now = Date.parse("2026-11-21T14:05:00Z");
-  for (const [tf, step] of [["15m",900],["30m",1800],["1H",3600],["4H",14400],["6H",21600]]) {
+  for (const [tf, step] of [["15m",900],["30m",1800],["1H",3600],["4H",14400],["8H",28800]]) {
     const offset = 0;
     const currentBucket = Math.floor((Math.floor(now / 1000) - offset) / step) * step + offset;
     const expected = currentBucket - step;
@@ -907,8 +907,8 @@ test("controller has no legacy full-history queue or queue diagnostics", async (
   assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
   assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest\s*\(|latestRepairTimer|scheduleLatestRepairRetry|restoreRepairTasks|persistRepairTask/);
-  assert.match(controller, /async function refreshNative6H/);
-  assert.match(controller, /async function fetchNative6H/);
+  assert.match(controller, /async function refreshNative8H/);
+  assert.match(controller, /async function fetchNative8H/);
 });
 
 test("selecting any timeframe leaves REST acquisition to subscriptions and backfill", async () => {
@@ -916,31 +916,31 @@ test("selecting any timeframe leaves REST acquisition to subscriptions and backf
   globalThis.fetch=async()=>{calls++;throw new Error("selection must not issue REST")};
   const controller=createGateKlineController({instruments:[],isHidden:()=>false});
   try{
-    for(const tf of ["15m","30m","1H","4H","6H"])await controller.select("SIM_NO_REST_"+tf,"SIM_NO_REST_"+tf+"_USDT",tf);
+    for(const tf of ["15m","30m","1H","4H","8H"])await controller.select("SIM_NO_REST_"+tf,"SIM_NO_REST_"+tf+"_USDT",tf);
     assert.equal(calls,0);
   }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
 
 test("backfill handoff verifies EMA before exchange-boundary confirmation", async () => {
   const contract = "SIM_BACKFILL_EMA_DEFERRED_USDT";
-  const last = expectedLatestCandleTimestamp("6H");
-  const rows = [candle(last - 2 * 21600), candle(last - 21600), candle(last)];
+  const last = expectedLatestCandleTimestamp("8H");
+  const rows = [candle(last - 2 * 28800), candle(last - 28800), candle(last)];
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async input => {
     const url = new URL(String(input));
-    assert.equal(url.searchParams.get("interval"), "6h");
+    assert.equal(url.searchParams.get("interval"), "8h");
     return response(rows);
   };
   const controller = createGateKlineController({
     instruments: [], isHidden: () => false
   });
   try {
-    await controller.select("SIM_BACKFILL_EMA_DEFERRED", contract, "6H");
-    const result = await controller.reconcileBackfillUpdate(contract, "6H");
+    await controller.select("SIM_BACKFILL_EMA_DEFERRED", contract, "8H");
+    const result = await controller.reconcileBackfillUpdate(contract, "8H");
     assert.equal(result.emaUpdated, false);
     assert.equal(result.emaVerified, false);
     assert.equal(result.emaDeferred, true);
-    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":6H"), null);
+    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":8H"), null);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -948,25 +948,16 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
 });
 
 
-test("native 6H refresh uses Gate REST when triggered by native 1H websocket updates", async () => {
- const contract="SIM_NATIVE_6H_REALTIME_USDT",key="gate-usdt:"+contract+":6H",expected=expectedLatestCandleTimestamp("6H"),oldFetch=globalThis.fetch,calls=[];
- const events=[];
- const rows=[candle(expected-2*86400),candle(expected-86400),candle(expected)];
- globalThis.fetch=async url=>{calls.push(String(url));return response(rows)};
- let resolveDone;
- const done=new Promise(resolve=>{resolveDone=resolve});
- const controller=createGateKlineController({instruments:[],isHidden:()=>false,onState:state=>{
-  events.push(state);
-  if(state.status==="6h-native-rest-updated"&&state.timeframe==="6H")resolveDone(state);
- }});
+test("native 8H websocket updates are persisted directly without a REST synthesis path", async () => {
+ const contract="SIM_NATIVE_8H_REALTIME_USDT",key="gate-usdt:"+contract+":8H",expected=expectedLatestCandleTimestamp("8H"),oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>{throw new Error("8H realtime updates must not trigger a REST refresh")};
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false});
  try{
-  assert.equal(await controller.ingestRealtime(contract,"1H",[candle(expectedLatestCandleTimestamp("1H"))]),true);
-  await wait(done,7000);
-  assert.ok(calls.some(url=>url.includes("interval=6h")),"a native 1H websocket update must trigger a native 6H REST read");
+  assert.equal(await controller.ingestRealtime(contract,"8H",[candle(expected)]),true);
+  await wait((async()=>{for(let i=0;i<30;i++){const rows=await readSeries("candleRows",key);if(rows.length)return true;await new Promise(resolve=>setTimeout(resolve,100))}return false})(),5000);
   const stored=await readSeries("candleRows",key);
-  assert.equal(stored.length,3);
-  assert.ok(stored.every(row=>row.t%21600===0),
-   "native 6H candle must remain aligned and must not be synthesized from hourly OHLCV");
+  assert.equal(stored.length,1);
+  assert.equal(stored[0].t%28800,0);
  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
 
@@ -995,8 +986,8 @@ test("select displays K-line and EMA from one matched cache snapshot", async () 
   "cache read failure must commit same-series or volatile fallback rows, never retain another symbol");
  assert.match(body,/cachedEmaPromise=readEmaDisplayCacheForSelection[\s\S]*?return null;/,
   "EMA cache failure must not prevent the matching K-line snapshot from being displayed");
- assert.doesNotMatch(source,/websocket-hourly-6h-aggregation|aggregate6H\(hourlyRows/,
-  "6H history must never be synthesized from 1H websocket updates");
+ assert.doesNotMatch(source,/websocket-hourly-8h-aggregation|aggregate8H\(hourlyRows/,
+  "8H history must never be synthesized from 1H websocket updates");
 });
 
 
@@ -1130,7 +1121,7 @@ test("websocket reconnect calibrates latest data and routes detected gaps to tar
   const subscriptions = await readFile(new URL("../kline/gate-websocket-subscriptions.js", import.meta.url), "utf8");
   assert.match(controller, /async function resyncLatest\(\)/);
   assert.match(controller, /interval=\"\+interval\+\"&limit=3/);
-  assert.match(controller, /refreshNative6H\(nextContract\)/);
+  assert.match(controller, /\["8H","8h"\]/);
   assert.match(controller, /resyncLatest,resume,suspend/);
   assert.match(runtime, /onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/);
   assert.match(subscriptions, /if\(reconnected\)\{try\{onResync\(/);
