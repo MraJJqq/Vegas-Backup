@@ -197,7 +197,7 @@ test("builds a unique full-universe patrol plan for all 22 instruments and five 
 
 test("native 8H candles align to eight-hour UTC boundaries", () => {
   const first = candle(utc("2026-11-20T16:00:00Z")), second = candle(utc("2026-11-21T16:00:00Z"));
-  assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T06:00:00Z"))],"8H").length,0);
+  assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T08:00:00Z"))],"8H").length,0);
   assert.equal(findCandleGaps([candle(utc("2026-11-21T00:00:00Z")),candle(utc("2026-11-21T12:00:00Z"))],"8H").length,1);
   assert.equal(expectedLatestCandleTimestamp("8H",Date.parse("2026-11-21T11:05:00Z")),utc("2026-11-21T00:00:00Z"));
 });
