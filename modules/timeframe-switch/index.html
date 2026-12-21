@@ -17,7 +17,7 @@ color:#8b919c;font-weight:700;font-size:calc(var(--ch)*.66);letter-spacing:.03em
 <div id="wheel"></div>
 <script>
 (function(){
-var P=['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟔𝐇'],RAW=['15m','30m','1H','4H','6H'],N=P.length;
+var P=['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟖𝐇'],RAW=['15m','30m','1H','4H','8H'],N=P.length;
 var wheel=document.getElementById('wheel');
 var cards=P.map(function(t){var d=document.createElement('div');d.className='card';d.textContent=t;wheel.appendChild(d);return d});
 var pos=0,vel=0,target=null,drag=false,lastY=0,lastT=0,moved=0,tapCard=-1,idle=0,ch=40,pitch=50,cur=0;
