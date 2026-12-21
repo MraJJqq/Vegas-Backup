@@ -235,7 +235,7 @@ for page in html_files:
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
         static_version_sources.setdefault(match.group(2), []).append(str(page.relative_to(ROOT)))
-if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION, CARDS_PAUSED_VERSION}:
+if static_versions != {STATIC_ASSET_VERSION, CONTROLLER_SYNC_VERSION, APP_UPDATE_VERSION, CARDS_PAUSED_VERSION}:
     fail(f"static CSS/JS cache versions are not unified: { {version: sorted(paths) for version, paths in static_version_sources.items()} }")
 if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("home-screen update coordinator entry version is missing")
@@ -278,17 +278,18 @@ if "userRotationPaused" not in runtime_source:
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 backfill = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(encoding="utf-8")
-if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
-    fail("historical 2H buckets must require both aligned 1H candles")
-if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in backfill:
-    fail("2H historical gap repair must use paired, aligned hourly request windows")
-kline_tests = (ROOT / "tests/kline-controller.test.mjs").read_text(encoding="utf-8")
-if '2H historical gap windows include the second 1H candle' not in kline_tests:
-    fail("2H historical gap paging boundary test is missing")
-if "items.length===1&&isCurrent&&first.t===currentHour" in controller:
-    fail("an incomplete active 1H pair must not be emitted as a 2H candle")
-if "an incomplete active hourly pair must not produce a 2H candle" not in kline_tests:
-    fail("strict 2H active-pair rejection test is missing")
+if 'const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","6H"])' not in controller:
+    fail("controller active timeframe set must be exactly 15m, 30m, 1H, 4H and 6H")
+if 'const TF=Object.freeze(["15m","30m","1H","4H","6H"])' not in backfill:
+    fail("historical backfill active timeframe set must match the five native periods")
+if 'const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"})' not in backfill:
+    fail("backfill must map 6H directly to Gate native 6h candles")
+if 'async function fetchNative6H(c)' not in controller or '&interval=6h' not in controller:
+    fail("controller must refresh 6H from Gate native REST data, not synthesized candles")
+if 'async function refreshNative6H(nextContract)' not in controller or 'if(tf==="1H")void refreshNative6H(nextContract)' not in controller:
+    fail("native 6H refresh must be coalesced and triggered by the 1H WebSocket feed")
+if 'const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","6H"])' in controller and 'const TF=Object.freeze(["15m","30m","1H","4H","6H"])' in backfill:
+    pass
 if 'if(!boundary&&canWork())' not in backfill or 'const probe2To=probeFrom-1' not in backfill or 'gate-api-empty-multi-window-confirmed' not in backfill:
     fail("historical boundary must be confirmed by probing multiple complete earlier ranges")
 if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
