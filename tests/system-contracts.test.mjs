@@ -359,7 +359,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /preserveExisting=!hasEma&&sameEmaSeries|setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
-  assert.match(controller, /async function refreshNative8H\(nextContract\)/);
+  assert.doesNotMatch(controller, /async function refreshNative8H|async function fetchNative8H/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
