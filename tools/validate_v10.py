@@ -167,10 +167,10 @@ persisted_read = flush.find("const emaResult=await updateEmaCache(key,p.rows),sn
 ema_verify = flush.find("readEmaSeries(key,snapshot.candles,db)")
 if min(flush_start, flush_end, realtime_write, persisted_read, ema_verify) < 0 or not (realtime_write < persisted_read < ema_verify):
     fail("realtime K-line writes must persist first, then update and verify EMA from the persisted cache")
-native_6h_refresh = controller.find("async function refreshNative6H(nextContract)")
-native_6h_fetch = controller.find("async function fetchNative6H(c)")
-if min(native_6h_refresh, native_6h_fetch) < 0 or "&interval=6h" not in controller[native_6h_fetch:native_6h_refresh] or 'if(tf==="1H")void refreshNative6H(nextContract)' not in controller:
-    fail("native 6H REST refresh must use the exchange 6H interval and be triggered by 1H WebSocket updates")
+native_8h_refresh = controller.find("async function refreshNative8H(nextContract)")
+native_8h_fetch = controller.find("async function fetchNative8H(c)")
+if min(native_8h_refresh, native_8h_fetch) < 0 or "&interval=8h" not in controller[native_8h_fetch:native_8h_refresh] or 'if(tf==="1H")void refreshNative8H(nextContract)' not in controller:
+    fail("native 8H REST refresh must use the exchange 8H interval and be triggered by 1H WebSocket updates")
 if "async function updateLatest(" in controller or "async function repairGaps(" in controller:
     fail("a competing controller-side latest REST or gap-repair engine remains")
 if 'putMemory(key,volatile||{},rows,done,status,error)' not in controller or "memoryCacheIncomplete.add(key)" not in controller or 'mode:"memory-fallback"' not in controller:
@@ -225,7 +225,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v10-static-20261210-01"
 KLINE_SYNC_VERSION = "v10-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v10-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v10-native-timeframes-20261221-01"
+CONTROLLER_SYNC_VERSION = "v10-native-timeframes-20261221-02"
 APP_UPDATE_VERSION = "v10-20261221-01"
 CARDS_PAUSED_VERSION = "v10-cards-paused-20261209-01"
 static_versions = set()
@@ -258,8 +258,8 @@ backfill_source = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(enc
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
     fail("backfill engine imports a stale Gate K-line controller module")
 websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(encoding="utf-8")
-if '["15m","15m"]' not in websocket_source or '["30m","30m"]' not in websocket_source or '["1h","1H"]' not in websocket_source or '["4h","4H"]' not in websocket_source or '["6h","6H"]' in websocket_source:
-    fail("native WebSocket plan must subscribe 15m, 30m, 1H and 4H only; 6H is native REST")
+if any(item not in websocket_source for item in ('["15m","15m"]', '["30m","30m"]', '["1h","1H"]', '["4h","4H"]', '["8h","8H"]')):
+    fail("native WebSocket plan must subscribe all five native Gate timeframes including 8H")
 selection_source = controller[controller.find("async function select(nextSymbol,nextContract,tf=timeframe){"):]
 paired_cache_read = "const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])"
 paired_cache_paint = "render(candles,token,tf,displayEma,false,false)"
@@ -278,18 +278,12 @@ if "userRotationPaused" not in runtime_source:
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 backfill = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(encoding="utf-8")
-if 'const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","6H"])' not in controller:
-    fail("controller active timeframe set must be exactly 15m, 30m, 1H, 4H and 6H")
-if 'const TF=Object.freeze(["15m","30m","1H","4H","6H"])' not in backfill:
+if 'const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","8H"])' not in controller:
+    fail("controller active timeframe set must be exactly 15m, 30m, 1H, 4H and 8H")
+if 'const TF=Object.freeze(["15m","30m","1H","4H","8H"])' not in backfill:
     fail("historical backfill active timeframe set must match the five native periods")
-if 'const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"})' not in backfill:
-    fail("backfill must map 6H directly to Gate native 6h candles")
-if 'async function fetchNative6H(c)' not in controller or '&interval=6h' not in controller:
-    fail("controller must refresh 6H from Gate native REST data, not synthesized candles")
-if 'async function refreshNative6H(nextContract)' not in controller or 'if(tf==="1H")void refreshNative6H(nextContract)' not in controller:
-    fail("native 6H refresh must be coalesced and triggered by the 1H WebSocket feed")
-if 'const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","6H"])' in controller and 'const TF=Object.freeze(["15m","30m","1H","4H","6H"])' in backfill:
-    pass
+if 'const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","8H":"8h"})' not in backfill:
+    fail("backfill must map 8H directly to Gate native 8h candles")
 if 'if(!boundary&&canWork())' not in backfill or 'const probe2To=probeFrom-1' not in backfill or 'gate-api-empty-multi-window-confirmed' not in backfill:
     fail("historical boundary must be confirmed by probing multiple complete earlier ranges")
 if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
@@ -321,10 +315,10 @@ runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
 logo = (ROOT / "modules/logo/logo.js").read_text(encoding="utf-8")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 for label, source in (("timeframe selector", timeframe), ("runtime", runtime), ("logo countdown", logo), ("K-line controller", controller)):
-    if not all(period in source for period in ("15m", "30m", "1H", "4H", "6H")):
+    if not all(period in source for period in ("15m", "30m", "1H", "4H", "8H")):
         fail(f"{label} does not include all five native timeframes")
-if not re.search(r"var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟔𝐇'\]", timeframe):
-    fail("timeframe wheel must retain the requested 15m, 30m, 1H, 4H, 6H order")
+if not re.search(r"var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟖𝐇'\]", timeframe):
+    fail("timeframe wheel must retain the requested 15m, 30m, 1H, 4H, 8H order")
 if "VEGAS_TIMEFRAME_CHANGE" not in timeframe or "VEGAS_TIMEFRAME_INTERACTION" not in timeframe or "VEGAS_TIMEFRAME_SET" not in timeframe:
     fail("timeframe wheel interaction and synchronization bridge is incomplete")
 if "VEGAS_TIMEFRAME_CHANGE" not in runtime or "VEGAS_TIMEFRAME_INTERACTION" not in runtime:
@@ -336,7 +330,7 @@ if "function cancelInteractionPointers()" not in drawing or 'orientationchange",
     fail("drawing pointer lifecycle is not cancelled on viewport rotation")
 if "z-index:2500!important" not in full_screen_source or ".pd-btn{--b:clamp(44px," not in full_screen_source:
     fail("drawing toolbar layer or original button geometry is missing")
-if 'const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"})' not in backfill:
+if 'const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","8H":"8h"})' not in backfill:
     fail("backfill must map all five displayed periods to native Gate intervals")
 
 # Card quote/order APIs are intentionally single-path; reject removed compatibility shims.
