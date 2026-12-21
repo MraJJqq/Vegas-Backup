@@ -1,14 +1,14 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v10-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v10-native-timeframes-20261221-01";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v10-native-timeframes-20261221-02";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v10-kline-coordination-20261206-8";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
 const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
-const TF=Object.freeze(["15m","30m","1H","4H","6H"]);
-const STEP=Object.freeze({"15m":900,"30m":1800,"1H":3600,"4H":14400,"6H":21600});
-const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"});
+const TF=Object.freeze(["15m","30m","1H","4H","8H"]);
+const STEP=Object.freeze({"15m":900,"30m":1800,"1H":3600,"4H":14400,"8H":28800});
+const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","8H":"8h"});
 const offset=()=>0;
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 const normalize=(rows,tf)=>{
