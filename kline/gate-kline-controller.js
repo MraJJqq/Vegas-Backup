@@ -902,13 +902,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function ingestRealtime(nextContract,tf,rawRows){
   if(stopped||!canWork()||!nextContract||!["15m","30m","1H","4H"].includes(tf))return false;
-  // Gate WS exposes a native 1d feed without a timezone selector. Use its updates
-  // as a realtime trigger, then fetch the native UTC+8 daily candle via REST;
-  // never relabel a UTC0 daily OHLCV bar as a UTC+8 candle.
-  if(tf==="D"){
-   void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",key:keyOf(nextContract,"D"),status:"6h-native-refresh-failed",error:String(error?.message||error)}));
-   return true;
-  }
+  // Gate futures WS does not expose 6H. Native 1H updates trigger a throttled
+  // native 6H REST refresh; 6H OHLCV is never synthesized from 1H bars.
+  if(tf==="1H")void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",key:keyOf(nextContract,"6H"),status:"6h-native-refresh-failed",error:String(error?.message||error)}));
   const normalized=normalize(rawRows,tf);
   if(!normalized.length)return false;
   const receivedAt=sourceTimestamp(),incoming=normalized.map(row=>({...row,_wsReceivedAt:receivedAt}));
@@ -1040,7 +1036,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(stopped||isHidden())return false;
   paused=false;
   if(pendingWrites.size)void flushPendingWrites();
-  for(const key of dailyRefreshFailures){const nextContract=key.slice(10,-2);void refreshNativeDaily(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",status:"daily-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))}
+  for(const key of dailyRefreshFailures){const nextContract=key.slice(10,-2);void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"daily-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))}
   void restoreEmaRepairTasks().then(()=>scheduleEmaRepair(0)).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
   if(contract){
    return select(symbol,contract,timeframe);
