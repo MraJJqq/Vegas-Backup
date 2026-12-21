@@ -335,8 +335,8 @@ if "function cancelInteractionPointers()" not in drawing or 'orientationchange",
     fail("drawing pointer lifecycle is not cancelled on viewport rotation")
 if "z-index:2500!important" not in full_screen_source or ".pd-btn{--b:clamp(44px," not in full_screen_source:
     fail("drawing toolbar layer or original button geometry is missing")
-if "function aggregate2H" not in controller or "aggregateComplete2H" not in backfill or 'const INTERVAL=Object.freeze({"1H":"1h","2H":"1h"' not in backfill:
-    fail("2H aggregation from Gate 1H candles is missing")
+if 'const INTERVAL=Object.freeze({"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"})' not in backfill:
+    fail("backfill must map all five displayed periods to native Gate intervals")
 
 # Card quote/order APIs are intentionally single-path; reject removed compatibility shims.
 card_source = (ROOT / "cards/rolling-cards.js").read_text(encoding="utf-8")
