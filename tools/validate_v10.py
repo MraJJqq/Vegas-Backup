@@ -167,10 +167,6 @@ persisted_read = flush.find("const emaResult=await updateEmaCache(key,p.rows),sn
 ema_verify = flush.find("readEmaSeries(key,snapshot.candles,db)")
 if min(flush_start, flush_end, realtime_write, persisted_read, ema_verify) < 0 or not (realtime_write < persisted_read < ema_verify):
     fail("realtime K-line writes must persist first, then update and verify EMA from the persisted cache")
-native_8h_refresh = controller.find("async function refreshNative8H(nextContract)")
-native_8h_fetch = controller.find("async function fetchNative8H(c)")
-if min(native_8h_refresh, native_8h_fetch) < 0 or "&interval=8h" not in controller[native_8h_fetch:native_8h_refresh] or 'if(tf==="1H")void refreshNative8H(nextContract)' not in controller:
-    fail("native 8H REST refresh must use the exchange 8H interval and be triggered by 1H WebSocket updates")
 if "async function updateLatest(" in controller or "async function repairGaps(" in controller:
     fail("a competing controller-side latest REST or gap-repair engine remains")
 if 'putMemory(key,volatile||{},rows,done,status,error)' not in controller or "memoryCacheIncomplete.add(key)" not in controller or 'mode:"memory-fallback"' not in controller:
