@@ -54,10 +54,8 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
-  const native6h=source.match(/async function refreshNative6H\(nextContract\)\{[\s\S]*?\n\s*async function resyncLatest/);
-  assert.ok(native6h,"6H native REST refresh must be isolated in its own controller path");
-  assert.match(native6h[0], /const emaResult=await updateEmaCache\(key,fresh\),snapshot=emaResult\.snapshot\|\|await read\(key\),rows=normalize\(snapshot\.candles\|\|\[\],"6H"\)/);
-  assert.match(native6h[0], /if\(emaResult\.updated&&!emaValues\)\{const db=await getDB\(\);emaValues=db\?await readEmaSeries\(key,rows,db\):null\}/);
+  assert.match(source, /const TIMEFRAMES=Object.freeze\(\["15m","30m","1H","4H","8H"\]\)/);
+  assert.doesNotMatch(source, /async function refreshNative8H|async function fetchNative8H/);
   assert.doesNotMatch(source, /async function updateLatest\s*\(|async function repairGaps\s*\(/);
 });
 
