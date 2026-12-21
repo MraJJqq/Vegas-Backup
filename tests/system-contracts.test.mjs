@@ -297,7 +297,6 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/(?:const|let) writeResult=await flushPendingWrites\(\)/);
   assert.match(controller,/status:ok\?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete"/);
   assert.match(controller,/failedKeys\.push\(key\)/);
-  assert.match(controller,/source:"8h-native-refresh-history-check"/);
   assert.match(controller,/source:"realtime-continuity-check"/);
   assert.match(controller,/pendingWriteCount>0\?pendingWriteCount:0/);
   assert.match(controller,/pendingWriteCount,persisted:writeResult\?\.ok===true&&pendingWriteCount===0/);
@@ -340,7 +339,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
   assert.match(controller, /Full signatures, source compatibility and rebuilds run after the paired cache display/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
-  assert.match(controller, /interval=8h/);
+  assert.doesNotMatch(controller, /refreshNative8H|fetchNative8H/);
   assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
   assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
   const ingest=controller.match(/async function ingestRealtime\([\s\S]*?\n async function reconcileBackfillUpdate/);
@@ -484,7 +483,7 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v10-runtime.js");
   const backfill = await source("kline/backfill/v10-backfill-system.js");
-  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="8h-native-refresh-failed"/);
+  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"/);
   assert.match(runtime, /s\.key\):backfill\?\.requestRepair/);
   assert.match(await source("kline/gate-kline-controller.js"), /key,status:"websocket-resync-failed"/);
   assert.doesNotMatch(runtime, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
