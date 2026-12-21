@@ -1036,7 +1036,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(stopped||isHidden())return false;
   paused=false;
   if(pendingWrites.size)void flushPendingWrites();
-  for(const key of dailyRefreshFailures){const nextContract=key.slice(10,-2);void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"daily-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))}
+  for(const key of dailyRefreshFailures){const nextContract=key.slice(10,-2);void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"6h-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))}
   void restoreEmaRepairTasks().then(()=>scheduleEmaRepair(0)).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
   if(contract){
    return select(symbol,contract,timeframe);
