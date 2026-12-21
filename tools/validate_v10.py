@@ -348,14 +348,15 @@ universe_source = (ROOT / "modules/shared/universe-v10.js").read_text(encoding="
 if "category:index<" in universe_source or "...item,index" not in universe_source:
     fail("instrument categories must come from explicit catalog fields, not array positions")
 
-# Guard the 15-symbol local instrument pool.
+# Guard the configured 11-symbol local instrument pool.
 catalog = (ROOT / "modules/shared/instrument-catalog.js").read_text(encoding="utf-8")
 catalog_symbols = re.findall(r'\["([A-Z0-9]+)","[A-Z0-9]+USDT"', catalog)
-if len(catalog_symbols) != 15 or len(set(catalog_symbols)) != 15:
-    fail(f"local instrument catalog must contain exactly 15 unique symbols; found {len(catalog_symbols)}")
-runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
-if "INSTRUMENTS.length!==15" not in runtime:
-    fail("V10 runtime must use the 15-symbol local pool")
+if len(catalog_symbols) != 11 or len(set(catalog_symbols)) != 11:
+    fail(f"local instrument catalog must contain exactly 11 unique symbols; found {len(catalog_symbols)}")
+config = (ROOT / "modules/shared/config.js").read_text(encoding="utf-8")
+universe = (ROOT / "modules/shared/universe-v10.js").read_text(encoding="utf-8")
+if "instrumentCount:11" not in config or "DEFINITIONS.length!==V10_CONFIG.app.instrumentCount" not in universe:
+    fail("V10 runtime universe must use the configured 11-symbol local pool")
 
 
 # The browser K-line system is local-cache-only; no cloud publisher or snapshot consumer remains.
