@@ -377,7 +377,7 @@ test("EMA renders from available local history while backfill continues", async 
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("function suspend()"));
   const pairedCacheRead=activeSelect.indexOf("const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])");
   assert.ok(pairedCacheRead >= 0, "selection must read the durable K-line and EMA caches together");
-  assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNativeDaily\s*\(|request\(/, "selection must not launch any REST request");
+  assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNative6H\s*(|request\(/, "selection must not launch any REST request");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
   assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < pairedCacheRead, "volatile cache rows must be available while durable cache reads run");
   assert.ok(pairedCacheRead < activeSelect.indexOf("render(candles,token,tf,displayEma,false,false)"), "durable K-line and matching EMA cache must be paired before first paint");
@@ -540,7 +540,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(manager,/\[\["15m","15m"\],\["30m","30m"\],\["1h","1H"\],\["4h","4H"\]\]/);
   assert.match(controller,/if\(tf==="1H"\)void refreshNative6H\(nextContract\)/);
   assert.doesNotMatch(controller,/async function updateLatest\(|async function repairGaps\(/);
-  assert.match(controller,/aggregate2HLive|twoHourHourly/);
+  assert.doesNotMatch(controller,/aggregate2HLive\(twoHourHourly\)/,"retired 2H aggregation must not participate in the live display path");
   assert.match(manager,/buildGateSubscriptionPlan/);
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
