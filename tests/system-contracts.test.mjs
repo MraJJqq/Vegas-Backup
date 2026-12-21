@@ -110,7 +110,7 @@ test("logo consumes the standalone V10 catalog without V9 module bindings", asyn
   assert.match(logo, /ROOT\+entry\[1\]/);
   assert.doesNotMatch(logo, /V9|v9-/);
   assert.match(html, /v10-static-20261210-01/);
-  assert.match(html, /v10-local-kline-20261207-01/);
+  assert.match(html, /v10-native-timeframes-20261221-01/);
 });
 
 test("restored five-period wheel keeps its original geometry, transparent surface and runtime bridge", async () => {

@@ -44,7 +44,7 @@ test("release marker matches deployed client version", async () => {
   const marker = JSON.parse(await read("../version.json"));
   const updater = await read("../app-update.js");
   const worker = await read("../service-worker.js");
-  assert.equal(marker.version, "v10-20261213-01");
+  assert.equal(marker.version, "v10-20261221-01");
   assert.match(updater, new RegExp(marker.version));
   const runtime = await read("../modules/v10-runtime.js");
   assert.match(runtime, /get maintenanceState\(\)/);
