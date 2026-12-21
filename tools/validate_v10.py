@@ -167,10 +167,10 @@ persisted_read = flush.find("const emaResult=await updateEmaCache(key,p.rows),sn
 ema_verify = flush.find("readEmaSeries(key,snapshot.candles,db)")
 if min(flush_start, flush_end, realtime_write, persisted_read, ema_verify) < 0 or not (realtime_write < persisted_read < ema_verify):
     fail("realtime K-line writes must persist first, then update and verify EMA from the persisted cache")
-daily_refresh = controller.find("async function refreshNativeDaily(nextContract)")
-daily_fetch = controller.find("async function fetchNativeDaily(c)")
-if min(daily_refresh, daily_fetch) < 0 or "&timezone=utc8" not in controller[daily_fetch:daily_refresh]:
-    fail("native daily REST refresh must be isolated to the D WebSocket trigger and use UTC+8")
+native_6h_refresh = controller.find("async function refreshNative6H(nextContract)")
+native_6h_fetch = controller.find("async function fetchNative6H(c)")
+if min(native_6h_refresh, native_6h_fetch) < 0 or "&interval=6h" not in controller[native_6h_fetch:native_6h_refresh] or 'if(tf==="1H")void refreshNative6H(nextContract)' not in controller:
+    fail("native 6H REST refresh must use the exchange 6H interval and be triggered by 1H WebSocket updates")
 if "async function updateLatest(" in controller or "async function repairGaps(" in controller:
     fail("a competing controller-side latest REST or gap-repair engine remains")
 if 'putMemory(key,volatile||{},rows,done,status,error)' not in controller or "memoryCacheIncomplete.add(key)" not in controller or 'mode:"memory-fallback"' not in controller:
@@ -226,7 +226,7 @@ STATIC_ASSET_VERSION = "v10-static-20261210-01"
 KLINE_SYNC_VERSION = "v10-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v10-ema-stale-while-revalidate-20261210-1"
 CONTROLLER_SYNC_VERSION = "v10-ema-synchronized-render-20261210-1"
-APP_UPDATE_VERSION = "v10-20261213-01"
+APP_UPDATE_VERSION = "v10-20261221-01"
 CARDS_PAUSED_VERSION = "v10-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
@@ -258,8 +258,8 @@ backfill_source = (ROOT / "kline/backfill/v10-backfill-system.js").read_text(enc
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
     fail("backfill engine imports a stale Gate K-line controller module")
 websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(encoding="utf-8")
-if '["1d","D"]' not in websocket_source or "websocket-hourly-daily-aggregation" in controller:
-    fail("native D must subscribe to Gate 1d and must never be synthesized from 1H updates")
+if '["15m","15m"]' not in websocket_source or '["30m","30m"]' not in websocket_source or '["1h","1H"]' not in websocket_source or '["4h","4H"]' not in websocket_source or '["6h","6H"]' in websocket_source:
+    fail("native WebSocket plan must subscribe 15m, 30m, 1H and 4H only; 6H is native REST")
 selection_source = controller[controller.find("async function select(nextSymbol,nextContract,tf=timeframe){"):]
 paired_cache_read = "const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])"
 paired_cache_paint = "render(candles,token,tf,displayEma,false,false)"
@@ -314,16 +314,16 @@ if 'TASKS="tasks"' not in backfill or "function writeTask(db,task)" not in backf
 if "scheduleRetry" not in backfill or "retryTimer" not in backfill or "latestCoveragePresent" not in backfill:
     fail("failed historical and stale latest-tail tasks must retry through the backfill queue")
 
-# The shared timeframe system is fixed to five periods, including 2H aggregation.
+# The shared timeframe system is fixed to five native periods.
 timeframe = (ROOT / "modules/timeframe-switch/index.html").read_text(encoding="utf-8")
 runtime = (ROOT / "modules/v10-runtime.js").read_text(encoding="utf-8")
 logo = (ROOT / "modules/logo/logo.js").read_text(encoding="utf-8")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 for label, source in (("timeframe selector", timeframe), ("runtime", runtime), ("logo countdown", logo), ("K-line controller", controller)):
-    if '"2H"' not in source and "'2H'" not in source and '>2H<' not in source:
-        fail(f"{label} does not include the 2H timeframe")
-if not re.search(r"var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]", timeframe):
-    fail("timeframe wheel must retain the supplied five-period order")
+    if not all(period in source for period in ('"15m"', '"30m"', '"1H"', '"4H"', '"6H"')):
+        fail(f"{label} does not include all five native timeframes")
+if not re.search(r"var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟔𝐇'\]", timeframe):
+    fail("timeframe wheel must retain the requested 15m, 30m, 1H, 4H, 6H order")
 if "VEGAS_TIMEFRAME_CHANGE" not in timeframe or "VEGAS_TIMEFRAME_INTERACTION" not in timeframe or "VEGAS_TIMEFRAME_SET" not in timeframe:
     fail("timeframe wheel interaction and synchronization bridge is incomplete")
 if "VEGAS_TIMEFRAME_CHANGE" not in runtime or "VEGAS_TIMEFRAME_INTERACTION" not in runtime:
