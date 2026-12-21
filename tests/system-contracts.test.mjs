@@ -116,7 +116,7 @@ test("logo consumes the standalone V10 catalog without V9 module bindings", asyn
 test("restored five-period wheel keeps its original geometry, transparent surface and runtime bridge", async () => {
   const html = await source("modules/timeframe-switch/index.html");
   const full = await source("assets/css/full-screen-dynamic.css");
-  assert.match(html, /var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟔𝐇'\]/);
+  assert.match(html, /var P=\['𝟏𝟓','𝟑𝟎','𝟏𝐇','𝟒𝐇','𝟖𝐇'\]/);
   assert.match(html, /background:transparent!important/);
   assert.match(html, /touch-action:none/);
   assert.match(html, /VEGAS_TIMEFRAME_CHANGE/);
@@ -297,7 +297,7 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/(?:const|let) writeResult=await flushPendingWrites\(\)/);
   assert.match(controller,/status:ok\?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete"/);
   assert.match(controller,/failedKeys\.push\(key\)/);
-  assert.match(controller,/source:"6h-native-refresh-history-check"/);
+  assert.match(controller,/source:"8h-native-refresh-history-check"/);
   assert.match(controller,/source:"realtime-continuity-check"/);
   assert.match(controller,/pendingWriteCount>0\?pendingWriteCount:0/);
   assert.match(controller,/pendingWriteCount,persisted:writeResult\?\.ok===true&&pendingWriteCount===0/);
@@ -340,7 +340,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
   assert.match(controller, /Full signatures, source compatibility and rebuilds run after the paired cache display/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
-  assert.match(controller, /interval=6h/);
+  assert.match(controller, /interval=8h/);
   assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
   assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
   const ingest=controller.match(/async function ingestRealtime\([\s\S]*?\n async function reconcileBackfillUpdate/);
@@ -359,7 +359,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /preserveExisting=!hasEma&&sameEmaSeries|setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
-  assert.match(controller, /async function refreshNative6H\(nextContract\)/);
+  assert.match(controller, /async function refreshNative8H\(nextContract\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
@@ -377,7 +377,7 @@ test("EMA renders from available local history while backfill continues", async 
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("function suspend()"));
   const pairedCacheRead=activeSelect.indexOf("const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])");
   assert.ok(pairedCacheRead >= 0, "selection must read the durable K-line and EMA caches together");
-  assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNative6H\s*\(|request\(/, "selection must not launch any REST request");
+  assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNative8H\s*\(|request\(/, "selection must not launch any REST request");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
   assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < pairedCacheRead, "volatile cache rows must be available while durable cache reads run");
   assert.ok(pairedCacheRead < activeSelect.indexOf("render(candles,token,tf,displayEma,false,false)"), "durable K-line and matching EMA cache must be paired before first paint");
@@ -484,7 +484,7 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v10-runtime.js");
   const backfill = await source("kline/backfill/v10-backfill-system.js");
-  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="6h-native-refresh-failed"/);
+  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="websocket-resync-failed"\|\|s\.status==="8h-native-refresh-failed"/);
   assert.match(runtime, /s\.key\):backfill\?\.requestRepair/);
   assert.match(await source("kline/gate-kline-controller.js"), /key,status:"websocket-resync-failed"/);
   assert.doesNotMatch(runtime, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
@@ -534,11 +534,11 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
     "explicit repair may bypass verified-history skipping only for its target series");
   assert.match(backfill,/reason==="resume"&&prev\?\.status==="completed"/,
     "resume must preserve completed history tasks and only continue unfinished work");
-  assert.match(backfill,/const TF=Object\.freeze\(\["15m","30m","1H","4H","6H"\]\)/);
-  assert.match(backfill,/const INTERVAL=Object\.freeze\(\{"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"\}\)/);
+  assert.match(backfill,/const TF=Object\.freeze\(\["15m","30m","1H","4H","8H"\]\)/);
+  assert.match(backfill,/const INTERVAL=Object\.freeze\(\{"15m":"15m","30m":"30m","1H":"1h","4H":"4h","8H":"8h"\}\)/);
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
-  assert.match(manager,/\[\["15m","15m"\],\["30m","30m"\],\["1h","1H"\],\["4h","4H"\]\]/);
-  assert.match(controller,/if\(tf==="1H"\)void refreshNative6H\(nextContract\)/);
+  assert.match(manager,/\[\["15m","15m"\],\["30m","30m"\],\["1h","1H"\],\["4h","4H"\],\["8h","8H"\]\]/);
+  assert.match(controller,/\["15m","30m","1H","4H","8H"\]/);
   assert.doesNotMatch(controller,/async function updateLatest\(|async function repairGaps\(/);
   assert.doesNotMatch(controller,/aggregate2HLive\(twoHourHourly\)/,"retired 2H aggregation must not participate in the live display path");
   assert.match(manager,/buildGateSubscriptionPlan/);
@@ -560,7 +560,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(runtime,/maintenance\.run\("manual-refresh","gate-usdt:"\+state\.contract\+":"\+state\.timeframe\)/);
   assert.match(runtime,/maintenance\.run\("open"\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
-  assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["15m","30m","1H","4H","6H"\]\)/);
+  assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["15m","30m","1H","4H","8H"\]\)/);
   const config=await source("modules/shared/config.js");
   assert.match(config,/instrumentCount:11/);
 });
@@ -587,5 +587,5 @@ test("both K-line engines share one prioritized Gate request scheduler", async (
   assert.match(scheduler, /withKlineNamedLock/);
   assert.match(scheduler, /return subscribe\(existing, signal\)/);
   assert.match(controller, /keyOf\(c,"1H"\)/);
-  assert.match(backfill, /const INTERVAL=Object\.freeze\(\{"15m":"15m","30m":"30m","1H":"1h","4H":"4h","6H":"6h"\}\)/);
+  assert.match(backfill, /const INTERVAL=Object\.freeze\(\{"15m":"15m","30m":"30m","1H":"1h","4H":"4h","8H":"8h"\}\)/);
 });
