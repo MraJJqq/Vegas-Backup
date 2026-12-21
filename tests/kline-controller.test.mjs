@@ -413,8 +413,8 @@ test("computes the exact latest required timestamp for all five timeframes", () 
 
 test("checks latest closed-candle coverage across all five timeframes", () => {
   const now = Date.parse("2026-11-21T14:05:00Z");
-  for (const [tf, step] of [["1H", 3600], ["2H", 7200], ["4H", 14400], ["8H", 28800], ["D", 86400]]) {
-    const offset = tf === "D" ? 16 * 3600 : 0;
+  for (const [tf, step] of [["15m",900],["30m",1800],["1H",3600],["4H",14400],["6H",21600]]) {
+    const offset = 0;
     const currentBucket = Math.floor((Math.floor(now / 1000) - offset) / step) * step + offset;
     const expected = currentBucket - step;
     assert.equal(hasLatestCoverage([candle(expected)], tf, now), true, tf + " complete latest candle");
@@ -512,7 +512,7 @@ test("WebSocket reconnect backoff grows exponentially and caps at thirty seconds
 
 test("native daily Gate REST request is abortable and retries a timed-out request", async () => {
   const contract="SIM_DAILY_TIMEOUT_USDT",expected=expectedLatestCandleTimestamp("D");
-  const rows=[candle(expected-2*86400),candle(expected-86400),candle(expected)];
+  const rows=[candle(expected-2*21600),candle(expected-21600),candle(expected)];
   const oldFetch=globalThis.fetch;let calls=0,resolveUpdated;
   const updated=new Promise(resolve=>{resolveUpdated=resolve});
   globalThis.fetch=async (_input,options)=>{
@@ -953,8 +953,8 @@ test("controller has no legacy full-history queue or queue diagnostics", async (
   assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
   assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest\s*\(|latestRepairTimer|scheduleLatestRepairRetry|restoreRepairTasks|persistRepairTask/);
-  assert.match(controller, /async function refreshNativeDaily/);
-  assert.match(controller, /async function fetchNativeDaily/);
+  assert.match(controller, /async function refreshNative6H/);
+  assert.match(controller, /async function fetchNative6H/);
 });
 
 test("selecting any timeframe leaves REST acquisition to subscriptions and backfill", async () => {
@@ -970,11 +970,11 @@ test("selecting any timeframe leaves REST acquisition to subscriptions and backf
 test("backfill handoff verifies EMA before exchange-boundary confirmation", async () => {
   const contract = "SIM_BACKFILL_EMA_DEFERRED_USDT";
   const last = expectedLatestCandleTimestamp("6H");
-  const rows = [candle(last - 2 * 86400), candle(last - 86400), candle(last)];
+  const rows = [candle(last - 2 * 21600), candle(last - 21600), candle(last)];
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async input => {
     const url = new URL(String(input));
-    assert.equal(url.searchParams.get("interval"), "1d");
+    assert.equal(url.searchParams.get("interval"), "6h");
     return response(rows);
   };
   const controller = createGateKlineController({
@@ -986,7 +986,7 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
     assert.equal(result.emaUpdated, false);
     assert.equal(result.emaVerified, false);
     assert.equal(result.emaDeferred, true);
-    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"), null);
+    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":6H"), null);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1011,7 +1011,7 @@ test("native 6H refresh uses Gate REST when triggered by native 1H websocket upd
   assert.ok(calls.some(url=>url.includes("interval=6h")),"a native 1H websocket update must trigger a native 6H REST read");
   const stored=await readSeries("candleRows",key);
   assert.equal(stored.length,3);
-  assert.ok(stored.every(row=>(row.t-16*3600)%86400===0),
+  assert.ok(stored.every(row=>row.t%21600===0),
    "native 6H candle must remain aligned and must not be synthesized from hourly OHLCV");
  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
