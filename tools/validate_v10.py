@@ -225,7 +225,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v10-static-20261210-01"
 KLINE_SYNC_VERSION = "v10-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v10-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v10-ema-synchronized-render-20261210-1"
+CONTROLLER_SYNC_VERSION = "v10-native-timeframes-20261221-01"
 APP_UPDATE_VERSION = "v10-20261221-01"
 CARDS_PAUSED_VERSION = "v10-cards-paused-20261209-01"
 static_versions = set()
