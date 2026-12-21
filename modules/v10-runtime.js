@@ -3,7 +3,7 @@ import { mountV10DrawingTools } from "./drawing-tools/v10-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v10.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v10.js";
 import { createV10KlineView } from "../kline/v10-kline-view.js?v=v10-ema-stale-while-revalidate-20261210-1";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v10-ema-synchronized-render-20261210-1";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v10-native-timeframes-20261221-01";
 import { createV10BackfillSystem } from "../kline/backfill/v10-backfill-system.js?v=v10-backfill-gap-recovery-20261211-01";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v10-maintenance-cleanup-20261211-02";
 import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v10-gate-ws-native-d-20261210-1";
