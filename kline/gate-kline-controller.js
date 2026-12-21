@@ -783,7 +783,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      candles=merge(snapshot.candles||[]);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,candles,timeframe);
      render(candles,selection,timeframe,emaValues||null,emaResult.deferred);
     }
-    if(key.startsWith("gate-usdt:")&&key.endsWith(":1H")&&canWork()){
+    if(false&&key.startsWith("gate-usdt:")&&key.endsWith(":1H")&&canWork()){
      const sourceContract=key.slice(10,-3),hourlyRows=normalize(snapshot.candles,"1H");
      const closedPairs=aggregate2H(hourlyRows.slice(-8)),twoKey=keyOf(sourceContract,"2H");
      const twoSnapshot=await read(twoKey),byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
@@ -813,7 +813,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(twoHourGaps.length){if(!realtimeGapAlerts.has(twoKey)){realtimeGapAlerts.add(twoKey);onState({status:"cache-integrity-mismatch",key:twoKey,contract:sourceContract,timeframe:"2H",gapCount:twoHourGaps.length,gaps:twoHourGaps.slice(0,5),source:"realtime-2h-aggregation-history-check"});}}else realtimeGapAlerts.delete(twoKey);
     }
     const seriesTimeframe=key.slice(key.lastIndexOf(":")+1);
-    if(["1H","4H","8H"].includes(seriesTimeframe)&&/websocket|realtime/i.test(String(p.status||""))){
+    if(["15m","30m","1H","4H"].includes(seriesTimeframe)&&/websocket|realtime/i.test(String(p.status||""))){
      const recentGaps=findRealtimeCandleGaps(snapshot.candles,p.rows,seriesTimeframe);
      if(recentGaps.length){if(!realtimeGapAlerts.has(key)){realtimeGapAlerts.add(key);onState({status:"cache-integrity-mismatch",key,timeframe:seriesTimeframe,gapCount:recentGaps.length,gaps:recentGaps.slice(0,5),source:"realtime-continuity-check"});}}else realtimeGapAlerts.delete(key);
     }
@@ -855,7 +855,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   for(const row of incoming){const prior=byTime.get(row.t);if(!prior||row.t===latestTime&&candleSourceWins(row,prior))byTime.set(row.t,row)}
   return [...byTime.values()].sort((a,b)=>a.t-b.t);
  }
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return false;void deferEma;const w=frame?.contentWindow;if(!w)return false;const sourceRows=normalize(rows,tf),live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=normalize(live.length?merge(sourceRows.filter(row=>row.t!==live[0].t),live):sourceRows,tf),emaRows=emaCandlesForRender(sourceRows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues);if(hasEma){w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,emaValues,false)}else{w.setVegasEmaCandles?.([],{ },false);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,null,false)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf);return true}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return false;void deferEma;const w=frame?.contentWindow;if(!w)return false;const sourceRows=normalize(rows,tf),live=[],displayRows=sourceRows,emaRows=sourceRows,hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues);if(hasEma){w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,emaValues,false)}else{w.setVegasEmaCandles?.([],{ },false);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,null,false)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf);return true}
  function current(token=selection){return !stopped&&token===selection}
  function scheduleDailyRefreshRetry(nextContract){
   const key=keyOf(nextContract,"6H");dailyRefreshFailures.add(key);
@@ -864,7 +864,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const delay=Math.min(300000,15000*2**Math.min(attempt-1,4));
   const timer=setTimeout(()=>{dailyRefreshRetryTimers.delete(key);if(!canWork())return;void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"6h-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))},delay);
   dailyRefreshRetryTimers.set(key,timer);
-  onState({contract:nextContract,timeframe:"D",status:"6h-native-retry-scheduled",retryInMs:delay,attempt});
+  onState({contract:nextContract,timeframe:"6H",status:"6h-native-retry-scheduled",retryInMs:delay,attempt});
  }
  async function refreshNative6H(nextContract){
   const key=keyOf(nextContract,"6H"),last=dailyRefreshAt.get(key)||0;
@@ -878,11 +878,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(persisted!==true)throw new Error("6H K-line cache persistence is pending");
    const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"6H");
    const dailyGaps=findCandleGaps(rows,"6H");
-   if(dailyGaps.length){if(!realtimeGapAlerts.has(key)){realtimeGapAlerts.add(key);onState({status:"cache-integrity-mismatch",key,contract:nextContract,timeframe:"D",gapCount:dailyGaps.length,gaps:dailyGaps.slice(0,5),source:"daily-native-refresh-history-check"});}}else realtimeGapAlerts.delete(key);
+   if(dailyGaps.length){if(!realtimeGapAlerts.has(key)){realtimeGapAlerts.add(key);onState({status:"cache-integrity-mismatch",key,contract:nextContract,timeframe:"D",gapCount:dailyGaps.length,gaps:dailyGaps.slice(0,5),source:"6h-native-refresh-history-check"});}}else realtimeGapAlerts.delete(key);
    if(emaResult.status==="failed")throw new Error("6H EMA cache update failed after native REST refresh");
    if(contract===nextContract&&timeframe==="6H"&&canWork()){
     candles=rows;loadedKey=key;
-    complete=isHistorySnapshotVerified(snapshot,rows,"D");
+    complete=isHistorySnapshotVerified(snapshot,rows,"6H");
     let emaValues=emaResult.values||null;
     if(emaResult.updated&&!emaValues){const db=await getDB();emaValues=db?await readEmaSeries(key,rows,db):null}
     render(candles,selection,"6H",emaValues||null,emaResult.deferred);
