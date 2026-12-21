@@ -69,7 +69,7 @@ test("an empty single-candle Gate page is recovered from a wider aligned history
   return response([candle(target-8*hour),candle(target),candle(target+8*hour)]);
  };
  try{
-  const result=await fetchRange("SIM_USDT","6H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:8H");
+  const result=await fetchRange("SIM_USDT","6H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:6H");
   assert.deepEqual(result.map(row=>row.t),[target],"only the exact missing candle may be merged from the wider response");
   assert.ok(requests.some(range=>range.to-range.from+1>8*hour),"targeted recovery must query neighboring history rather than repeat the empty one-candle request");
  }finally{globalThis.fetch=oldFetch}
@@ -348,7 +348,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
   if(url.searchParams.has("from"))return Promise.resolve(response([]));
   const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
   if(interval==="1h")return Promise.resolve(response(Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour))));
-  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
+  const tf=({"15m":"15m","30m":"30m","1h":"1H","4h":"4H","6h":"6H"})[interval],step=({"15m":900,"30m":1800,"1H":3600,"4H":14400,"6H":21600})[tf],expected=expectedLatestCandleTimestamp(tf,now);
   return Promise.resolve(response([candle(expected-2*step),candle(expected-step),candle(expected)]));
  };
  try{
@@ -382,7 +382,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
 
 test("failed tasks respect retry backoff unless an explicit repair is requested",async()=>{
  const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
- const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
+ const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:6H",retryAt=Date.now()+120000;
  await clearMarketSeries(market,[completeKey,deferredKey]);
  const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite");
  marketTx.objectStore("candleRows").put({id:completeKey+"|"+t,series:completeKey,t,o:100,h:103,l:99,c:101,v:5});
