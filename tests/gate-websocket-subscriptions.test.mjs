@@ -15,5 +15,5 @@ test("subscribes every Gate instrument to native 15m, 30m, 1H and 4H feeds; 6H i
 test("derives contract names from USDT symbols and deduplicates identical contracts",()=>{
  const plan=buildGateSubscriptionPlan([{symbol:"BTC",contract:"BTCUSDT"},{symbol:"BTC2",gateContract:"BTC_USDT"}]);
  assert.equal(plan.length,4);
- assert.deepEqual(plan.map(item=>item.key),["1h|BTC_USDT","4h|BTC_USDT","8h|BTC_USDT","1d|BTC_USDT"]);
+ assert.deepEqual(plan.map(item=>item.key),["15m|BTC_USDT","30m|BTC_USDT","1h|BTC_USDT","4h|BTC_USDT"]);
 });
