@@ -385,7 +385,7 @@ test("validates OHLC structure and timeframe alignment before cache admission", 
   assert.equal(isValidCandle(candle(hour + 60), "1H"), false);
   assert.equal(isValidCandle({ ...candle(hour), h: 1 }, "1H"), false);
   assert.equal(isValidCandle({ ...candle(hour), l: 1000 }, "1H"), false);
-  assert.equal(isValidCandle(candle(utc("2026-11-20T18:00:00Z")), "8H"), true);
+  assert.equal(isValidCandle(candle(utc("2026-11-20T16:00:00Z")), "8H"), true);
   assert.equal(isValidCandle(candle(utc("2026-11-20T01:00:00Z")), "8H"), false);
 });
 
