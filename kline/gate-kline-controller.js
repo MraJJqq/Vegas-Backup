@@ -12,8 +12,8 @@ function emaRecordSignature(record){
  return (a>>>0).toString(36)+":"+(b>>>0).toString(36);
 }
 function hasCurrentEmaPeriods(meta){return Array.isArray(meta?.periods)&&meta.periods.length===EMA_PERIODS.length&&EMA_PERIODS.every((period,index)=>meta.periods[index]===period)}
-const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","6H"]);
-const MS=Object.freeze({"15m":900000,"30m":1800000,"1H":3600000,"4H":14400000,"6H":21600000});
+const TIMEFRAMES=Object.freeze(["15m","30m","1H","4H","8H"]);
+const MS=Object.freeze({"15m":900000,"30m":1800000,"1H":3600000,"4H":14400000,"8H":28800000});
 export const GATE_REQUEST_TIMEOUT_MS=15000;
 const PAGE=2000,API="https://api.gateio.ws/api/v4/futures/usdt";
 const sourceTimestamp=()=>{const wall=Date.now(),perf=globalThis.performance,high=Number(perf?.timeOrigin)+Number(perf?.now?.());return Number.isFinite(high)&&Math.abs(high-wall)<1000?high:wall+(Number(perf?.now?.())||0)/1e6};
@@ -589,7 +589,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   scheduleEmaRepair();
  }
  let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,stopped=false,selection=0,writeTimer=0,loadedKey="";
- const pendingWrites=new Map(),requestControllers=new Set(),dailyRefreshJobs=new Map(),dailyRefreshAt=new Map(),dailyRefreshRetryTimers=new Map(),dailyRefreshRetryAttempts=new Map(),dailyRefreshFailures=new Set(),emaRepairTasks=new Map();
+ const pendingWrites=new Map(),requestControllers=new Set(),emaRepairTasks=new Map();
  const PENDING_WRITE_JOURNAL_KEY="vegas-v9-pending-kline-writes-v1",durablePendingWrites=new Map();
  let pendingJournalWarning=false;
  function persistPendingWriteJournal(){
@@ -815,10 +815,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return rows;
   }finally{requestControllers.delete(controller)}
  }
- async function fetchNative6H(c){
-  const url=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=6h&limit=3";
-  return request(url,"6H","latest",keyOf(c,"6H"));
- }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
  function retainActiveRows(c,tf,rows){
   const key=keyOf(c,tf);if(!isActive(c,tf)||loadedKey!==key)return merge(rows);
@@ -828,48 +824,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return false;void deferEma;const w=frame?.contentWindow;if(!w)return false;const sourceRows=normalize(rows,tf),live=[],displayRows=sourceRows,emaRows=sourceRows,hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues);if(hasEma){w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,emaValues,false)}else{w.setVegasEmaCandles?.([],{ },false);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,null,false)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf);return true}
  function current(token=selection){return !stopped&&token===selection}
- function scheduleDailyRefreshRetry(nextContract){
-  const key=keyOf(nextContract,"6H");dailyRefreshFailures.add(key);
-  if(!canWork()||dailyRefreshRetryTimers.has(key))return;
-  const attempt=(dailyRefreshRetryAttempts.get(key)||0)+1;dailyRefreshRetryAttempts.set(key,attempt);
-  const delay=Math.min(300000,15000*2**Math.min(attempt-1,4));
-  const timer=setTimeout(()=>{dailyRefreshRetryTimers.delete(key);if(!canWork())return;void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"6h-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))},delay);
-  dailyRefreshRetryTimers.set(key,timer);
-  onState({contract:nextContract,timeframe:"6H",status:"6h-native-retry-scheduled",retryInMs:delay,attempt});
- }
- async function refreshNative6H(nextContract){
-  const key=keyOf(nextContract,"6H"),last=dailyRefreshAt.get(key)||0;
-  if(Date.now()-last<60000)return true;
-  if(dailyRefreshJobs.has(key))return dailyRefreshJobs.get(key);
-  const job=(async()=>{
-   const fresh=await fetchNative6H(nextContract);
-   if(!fresh.length)throw new Error("Gate native 6H candle request returned empty");
-   if(!canWork()){dailyRefreshFailures.add(key);return false;}
-   const persisted=await write(key,fresh,false,"6h-native-rest-update");
-   if(persisted!==true)throw new Error("6H K-line cache persistence is pending");
-   const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"6H");
-   const dailyGaps=findCandleGaps(rows,"6H");
-   if(dailyGaps.length){if(!realtimeGapAlerts.has(key)){realtimeGapAlerts.add(key);onState({status:"cache-integrity-mismatch",key,contract:nextContract,timeframe:"6H",gapCount:dailyGaps.length,gaps:dailyGaps.slice(0,5),source:"6h-native-refresh-history-check"});}}else realtimeGapAlerts.delete(key);
-   if(emaResult.status==="failed")throw new Error("6H EMA cache update failed after native REST refresh");
-   if(contract===nextContract&&timeframe==="6H"&&canWork()){
-    candles=rows;loadedKey=key;
-    complete=isHistorySnapshotVerified(snapshot,rows,"6H");
-    let emaValues=emaResult.values||null;
-    if(emaResult.updated&&!emaValues){const db=await getDB();emaValues=db?await readEmaSeries(key,rows,db):null}
-    render(candles,selection,"6H",emaValues||null,emaResult.deferred);
-   }
-   dailyRefreshAt.set(key,Date.now());dailyRefreshFailures.delete(key);dailyRefreshRetryAttempts.delete(key);
-   const retryTimer=dailyRefreshRetryTimers.get(key);if(retryTimer){clearTimeout(retryTimer);dailyRefreshRetryTimers.delete(key)}
-   onState({contract:nextContract,timeframe:"6H",count:rows.length,status:"6h-native-rest-updated",emaVerified:emaResult.updated,emaDeferred:emaResult.deferred});
-   return true;
-  })().catch(error=>{scheduleDailyRefreshRetry(nextContract);throw error}).finally(()=>dailyRefreshJobs.delete(key));
-  dailyRefreshJobs.set(key,job);return job;
- }
  async function resyncLatest(){
   if(resyncPromise)return resyncPromise;
   if(!canWork())return false;
   const run=(async()=>{
-  const native=[["15m","15m"],["30m","30m"],["1H","1h"],["4H","4h"]],jobs=[],series=[];
+  const native=[["15m","15m"],["30m","30m"],["1H","1h"],["4H","4h"],["8H","8h"]],jobs=[],series=[];
   for(const item of instruments){
    const nextContract=item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT");
    if(!nextContract)continue;
@@ -878,8 +837,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     series.push({contract:nextContract,timeframe:tf,key});
     jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(!rows.length)throw new Error("Reconnect calibration returned no valid candles");scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");return true;})().catch(error=>{onState({contract:nextContract,timeframe:tf,key,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
    }
-   const sixHourKey=keyOf(nextContract,"6H");series.push({contract:nextContract,timeframe:"6H",key:sixHourKey});
-   jobs.push(refreshNative6H(nextContract).then(Boolean).catch(error=>{onState({contract:nextContract,timeframe:"6H",key:sixHourKey,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
   }
   const outcomes=await Promise.all(jobs);
   let writeResult=await flushPendingWrites();
@@ -901,10 +858,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return resyncPromise;
  }
  async function ingestRealtime(nextContract,tf,rawRows){
-  if(stopped||!canWork()||!nextContract||!["15m","30m","1H","4H"].includes(tf))return false;
-  // Gate futures WS does not expose 6H. Native 1H updates trigger a throttled
-  // native 6H REST refresh; 6H OHLCV is never synthesized from 1H bars.
-  if(tf==="1H")void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",key:keyOf(nextContract,"6H"),status:"6h-native-refresh-failed",error:String(error?.message||error)}));
+  if(stopped||!canWork()||!nextContract||!TIMEFRAMES.includes(tf))return false;
   const normalized=normalize(rawRows,tf);
   if(!normalized.length)return false;
   const receivedAt=sourceTimestamp(),incoming=normalized.map(row=>({...row,_wsReceivedAt:receivedAt}));
@@ -1031,19 +985,18 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return render(candles,token,tf,null,false,false)&&loadedKey===key;
   }
  }
- function suspend(){paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const timer of dailyRefreshRetryTimers.values())clearTimeout(timer);dailyRefreshRetryTimers.clear();for(const controller of requestControllers)controller.abort("page-hidden");void flushPendingWrites()}
+ function suspend(){paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;
   if(pendingWrites.size)void flushPendingWrites();
-  for(const key of dailyRefreshFailures){const nextContract=key.slice(10,-3);void refreshNative6H(nextContract).catch(error=>onState({contract:nextContract,timeframe:"6H",status:"6h-native-refresh-failed",retryScheduled:true,error:String(error?.message||error)}))}
   void restoreEmaRepairTasks().then(()=>scheduleEmaRepair(0)).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
   if(contract){
    return select(symbol,contract,timeframe);
   }
   return false;
  }
- function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const timer of dailyRefreshRetryTimers.values())clearTimeout(timer);dailyRefreshRetryTimers.clear();selection++;realtimeGapAlerts.clear();for(const controller of requestControllers)controller.abort("controller-destroyed");hotCacheChannel?.close();for(const key of hotSeriesCache.keys())EMA_DISPLAY_HOT_CACHE.delete(key);hotSeriesCache.clear();void flushPendingWrites()}
+ function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;realtimeGapAlerts.clear();for(const controller of requestControllers)controller.abort("controller-destroyed");hotCacheChannel?.close();for(const key of hotSeriesCache.keys())EMA_DISPLAY_HOT_CACHE.delete(key);hotSeriesCache.clear();void flushPendingWrites()}
 
  async function exportDiagnostics(){
   const db=await getDB();
