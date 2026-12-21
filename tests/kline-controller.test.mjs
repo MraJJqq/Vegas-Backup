@@ -907,8 +907,8 @@ test("controller has no legacy full-history queue or queue diagnostics", async (
   assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
   assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest\s*\(|latestRepairTimer|scheduleLatestRepairRetry|restoreRepairTasks|persistRepairTask/);
-  assert.match(controller, /async function refreshNative8H/);
-  assert.match(controller, /async function fetchNative8H/);
+  assert.doesNotMatch(controller, /async function refreshNative8H|async function fetchNative8H/);
+  assert.match(controller, /const TIMEFRAMES=Object.freeze\(\["15m","30m","1H","4H","8H"\]\)/);
 });
 
 test("selecting any timeframe leaves REST acquisition to subscriptions and backfill", async () => {
