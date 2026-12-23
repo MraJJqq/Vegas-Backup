@@ -2,7 +2,9 @@ import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v10-
 import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v10-native-timeframes-20261221-02";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v10-kline-coordination-20261206-8";
+import { createGateRestAdapter } from "../../modules/data/gate-rest-adapter.js?v=unified-data-20261223-2";
 
+const gateRestAdapter=createGateRestAdapter({requestJSON:requestGateJSON});
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
 const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
@@ -33,7 +35,7 @@ function readAll(db,store,index,key){return new Promise((resolve,reject)=>{let t
 function readOne(db,store,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const req=tx.objectStore(store).get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
 function writeTask(db,task){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([TASKS],"readwrite")}catch(e){reject(e);return}const record={...task,id:task.id||task.key||keyOf(task.contract,task.timeframe)};if(!record.id){reject(new Error("Backfill task missing stable key: "+JSON.stringify(task)));try{tx.abort()}catch(_){}return}tx.objectStore(TASKS).put(record);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill task save failed"))})}
 async function request(url,signal,priority="history",seriesKey=null){
- const {rows,requestedAt}=await requestGateJSON(url,{signal,priority,seriesKey,shouldContinue:()=>!signal?.aborted});
+ const {rows,requestedAt}=await gateRestAdapter.request(url,{signal,priority,seriesKey,shouldContinue:()=>!signal?.aborted});
  return rows.map(row=>{if(Array.isArray(row)){const stamped=row.slice();stamped._restRequestedAt=requestedAt;return stamped}return {...row,_restRequestedAt:requestedAt}});
 }
 function urlFor(contract,tf,from,to,limit){
