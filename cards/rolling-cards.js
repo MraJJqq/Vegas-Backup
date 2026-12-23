@@ -112,18 +112,18 @@ function render(){
 }
 
 /* 主循环 */
-var vel=0,dir=1,vis=true,raf=0,last=0,drag=false;
+var vel=0,dir=1,vis=true,raf=0,cruiseTimer=0,last=0,drag=false;
 var paused=true;
 var pid=-1,lx=0,cx=0,sx=0,lastTap=0,tapSymbol=null,lastTouchEnd=0;
 var st=new Float64Array(8),sp=new Float64Array(8),sn=0;
 
-function wake(){if(!raf&&vis&&!document.hidden){last=performance.now();raf=requestAnimationFrame(tick)}}
-function stop(){if(raf){cancelAnimationFrame(raf);raf=0}}
+function wake(){if(cruiseTimer){clearTimeout(cruiseTimer);cruiseTimer=0}if(!raf&&vis&&!document.hidden){last=performance.now();raf=requestAnimationFrame(tick)}}
+function stop(){if(raf){cancelAnimationFrame(raf);raf=0}if(cruiseTimer){clearTimeout(cruiseTimer);cruiseTimer=0}}
 function tick(ts){
   raf=0;
   if(!vis||document.hidden)return;
   /* 巡航限帧：慢速移动 30fps 肉眼无差别，帧时间更稳 */
-  if(pid===-1&&!drag&&!paused&&Math.abs(vel-dir*SPEED)<.003&&ts-last<CRUISE_MS){raf=requestAnimationFrame(tick);return}
+  if(pid===-1&&!drag&&!paused&&Math.abs(vel-dir*SPEED)<.003&&ts-last<CRUISE_MS){cruiseTimer=setTimeout(function(){cruiseTimer=0;if(!raf&&vis&&!document.hidden)raf=requestAnimationFrame(tick)},Math.max(0,CRUISE_MS-(ts-last)));return}
   var dt=(ts-last)/1000;dt=dt>.05?.05:dt<0?0:dt;last=ts;
   var target=paused?0:dir*SPEED;
   if(pid!==-1&&drag){
