@@ -1130,5 +1130,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,ingestRealtime,reconcileBackfillUpdate,resyncLatest,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
+ const cache=Object.freeze({readSeries:read,writeSeries:(key,rows,options={})=>write(key,rows,options.complete===true,options.status||"unified-cache-write",options.error??null),flushPending:flushPendingWrites});
+ return Object.freeze({select,ingestRealtime,reconcileBackfillUpdate,resyncLatest,resume,suspend,destroy,exportDiagnostics,cache,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
 }

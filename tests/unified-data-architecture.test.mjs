@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createGateSourceAdapter } from "../modules/data/gate-source-adapter.js";
+import { createSeriesStateStore } from "../modules/data/series-state-store.js";
+import { createIndexedDbCacheInterface } from "../modules/data/indexeddb-cache-interface.js";
+import { createUnifiedDataInterface } from "../modules/data/unified-data-interface.js";
+
+test("Gate adapter accepts only aligned, valid native timeframe candles",()=>{
+ const gate=createGateSourceAdapter();
+ assert.deepEqual(gate.normalizeRealtime("BTC_USDT","1H",[{t:3600,o:1,h:3,l:1,c:2,v:4}]),[{t:3600,o:1,h:3,l:1,c:2,v:4}]);
+ assert.deepEqual(gate.normalizeRealtime("BTC_USDT","1H",[{t:3601,o:1,h:3,l:1,c:2,v:4}]),[]);
+ assert.deepEqual(gate.normalizeRealtime("BTC_USDT","1H",[{t:3600,o:1,h:1,l:1,c:2,v:4}]),[]);
+});
+test("series state store keys all source states by contract and timeframe",()=>{
+ const store=createSeriesStateStore();store.apply({contract:"BTC_USDT",timeframe:"1H",status:"websocket-update"});
+ assert.equal(store.get("BTC_USDT","1H").status,"websocket-update");assert.equal(store.snapshot().series.length,1);
+});
+test("cache interface validates keys and delegates to the durable driver",async()=>{
+ const calls=[],driver={readSeries:async key=>(calls.push(["read",key]),{candles:[]}),writeSeries:async(...args)=>(calls.push(["write",...args]),true),flushPending:async()=>(calls.push(["flush"]),true)};
+ const cache=createIndexedDbCacheInterface(driver);await cache.readSeries("gate-usdt:BTC_USDT:1H");await cache.writeSeries("gate-usdt:BTC_USDT:1H",[],{});await cache.flushPending();assert.equal(calls.length,3);
+ assert.throws(()=>cache.readSeries("bad-key"),/Invalid series cache key/);
+});
+test("unified interface routes realtime and backfill handoff through one controller boundary",async()=>{
+ const calls=[],store=createSeriesStateStore(),cache=createIndexedDbCacheInterface({readSeries:async()=>({candles:[]}),writeSeries:async()=>true,flushPending:async()=>true}),controller={state:{},select:async()=>true,ingestRealtime:async(...args)=>(calls.push(["ws",...args]),true),reconcileBackfillUpdate:async(...args)=>(calls.push(["history",...args]),{emaUpdated:true}),resyncLatest:async()=>(calls.push(["resync"]),true)};
+ const data=createUnifiedDataInterface({controller,cache,stateStore:store,sourceAdapter:createGateSourceAdapter()});
+ await data.ingestRealtime("BTC_USDT","1H",[{t:3600,o:1,h:3,l:1,c:2,v:4}]);await data.reconcileBackfillUpdate("BTC_USDT","1H");await data.resyncLatest();
+ assert.deepEqual(calls.map(x=>x[0]),["ws","history","resync"]);assert.equal(store.get("BTC_USDT","1H").status,"unified-history-reconciled");
+});

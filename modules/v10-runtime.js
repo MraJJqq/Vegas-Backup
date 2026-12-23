@@ -8,6 +8,10 @@ import { createV10BackfillSystem } from "../kline/backfill/v10-backfill-system.j
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v10-maintenance-cleanup-20261211-02";
 import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v10-gate-ws-native-8h-20261221-01";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v10-local-kline-20261207-01";
+import { createGateSourceAdapter } from "./data/gate-source-adapter.js?v=unified-data-20261223-1";
+import { createSeriesStateStore } from "./data/series-state-store.js?v=unified-data-20261223-1";
+import { createIndexedDbCacheInterface } from "./data/indexeddb-cache-interface.js?v=unified-data-20261223-1";
+import { createUnifiedDataInterface } from "./data/unified-data-interface.js?v=unified-data-20261223-1";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -81,13 +85,16 @@ lifecycle.listen(document,"keydown",event=>{
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
 let backfill=null,maintenance=null,subscriptionManager=null;
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
-backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
+const seriesState=createSeriesStateStore();
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{seriesState.apply(s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
+const cache=createIndexedDbCacheInterface(controller.cache);
+const data=createUnifiedDataInterface({controller,cache,stateStore:seriesState,sourceAdapter:createGateSourceAdapter()});
+backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onState:s=>{seriesState.apply(s);if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
-subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:()=>{void controller.resyncLatest()},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
+subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>data.ingestRealtime(contract,timeframe,rows),onResync:()=>{void data.resyncLatest()},onState:s=>{seriesState.apply(s);if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V10 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V10 runtime error]",event.message,event.filename,event.lineno));
-function selectSymbol(symbol){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V10] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return controller.select(symbol,contract,timeframe);}
+function selectSymbol(symbol){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V10] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return data.select(symbol,contract,timeframe);}
 function clearRotationTimers(){if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}if(transitionTimer!==null){clearTimeout(transitionTimer);transitionTimer=null;}}
 function desiredTarget(){return queuedTarget||activeTarget||{symbolIndex:logoIndex,timeframe};}
 function beginTransition(target){
@@ -114,7 +121,7 @@ function beginTransition(target){
   }
   const item=sessionQueue[logoIndex];
   const selectionReady=(symbolChanged||timeframeChanged)&&item
-   ? (symbolChanged?drawingTools.setSymbol(item.symbol):undefined,controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe))
+   ? (symbolChanged?drawingTools.setSymbol(item.symbol):undefined,data.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe))
    : Promise.resolve(true);
   // Keep the viewport hidden until the new timeframe's cached K-line and EMA
   // have both been handed to the view. Only then start the 1.5s incoming fade.
@@ -138,7 +145,7 @@ function beginTransition(target){
     sendLogoState(logoIndex,timeframe);
     sendTimeframeState(timeframe);
     drawingTools.setSymbol(previousItem.symbol);
-    Promise.resolve(controller.select(previousItem.symbol,GATE_CONTRACTS[previousItem.symbol],timeframe)).catch(error=>{
+    Promise.resolve(data.select(previousItem.symbol,GATE_CONTRACTS[previousItem.symbol],timeframe)).catch(error=>{
      console.warn("[VEGAS V10] previous viewport restore failed",error);
      return false;
     }).then(restored=>{
@@ -267,6 +274,6 @@ function initializeCards(){
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance();subscriptionManager.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
-window.V10Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>{const state=controller.state;return maintenance.run("manual-refresh","gate-usdt:"+state.contract+":"+state.timeframe)},exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get maintenanceState(){const backfillState=backfill.state,maintenanceState=maintenance.state;return Object.freeze({known:true,backfillRunning:backfillState.running,backfillPaused:backfillState.paused,backfillRetryPending:backfillState.retryPending,backfillRetryAt:backfillState.retryAt,maintenanceRunning:maintenanceState.running,maintenancePending:maintenanceState.pendingRun,maintenanceSuspended:maintenanceState.suspended,destroyed:maintenanceState.destroyed})},get state(){return controller.state;}});
+window.V10Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>{const state=controller.state;return maintenance.run("manual-refresh","gate-usdt:"+state.contract+":"+state.timeframe)},exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get maintenanceState(){const backfillState=backfill.state,maintenanceState=maintenance.state;return Object.freeze({known:true,backfillRunning:backfillState.running,backfillPaused:backfillState.paused,backfillRetryPending:backfillState.retryPending,backfillRetryAt:backfillState.retryAt,maintenanceRunning:maintenanceState.running,maintenancePending:maintenanceState.pendingRun,maintenanceSuspended:maintenanceState.suspended,destroyed:maintenanceState.destroyed})},get state(){return controller.state;},get dataState(){return seriesState.snapshot();}});
 
 console.info("[VEGAS V10] mounted",INSTRUMENTS.length,"Gate K-line + 5 native timeframes + local cards");
