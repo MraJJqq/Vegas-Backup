@@ -16,6 +16,7 @@ export function createGateSourceAdapter(){
    return rows.map(row=>normalizeCandle(row,timeframe)).filter(Boolean);
   },
   normalizeHistory(timeframe,rows){return (Array.isArray(rows)?rows:[]).map(row=>normalizeCandle(row,timeframe)).filter(Boolean)},
+  normalizeTickers(rows,instruments){const byContract=new Map((Array.isArray(rows)?rows:[]).map(row=>[String(row?.contract||""),row])),updates=[];for(const item of Array.isArray(instruments)?instruments:[]){const row=byContract.get(String(item.gateContract||item.contract||""));if(!row)continue;const last=Number(row.last);if(!Number.isFinite(last)||last<=0)continue;const change=Number(row.change_price);let open=Number.isFinite(change)?last-change:NaN;if(!(open>0)){const pct=Number(row.change_percentage);if(Number.isFinite(pct)&&pct>-100)open=last/(1+pct/100)}if(open>0&&Number.isFinite(open))updates.push([item.index,last,open])}return updates},
   requestLatest(controller){if(typeof controller?.resyncLatest!=="function")throw new TypeError("Gate latest adapter requires a K-line controller");return controller.resyncLatest()}
  });
 }

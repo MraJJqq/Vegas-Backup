@@ -88,7 +88,7 @@ let backfill=null,maintenance=null,subscriptionManager=null;
 const seriesState=createSeriesStateStore();
 const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{seriesState.apply(s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
 const cache=createIndexedDbCacheInterface(controller.cache);
-const data=createUnifiedDataInterface({controller,cache,stateStore:seriesState,sourceAdapter:createGateSourceAdapter()});
+const data=createUnifiedDataInterface({controller,cache,stateStore:seriesState,sourceAdapter:createGateSourceAdapter(),restAdapter:controller.rest});
 backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onState:s=>{seriesState.apply(s);if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
 subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>data.ingestRealtime(contract,timeframe,rows),onResync:()=>{void data.resyncLatest()},onState:s=>{seriesState.apply(s);if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
@@ -212,24 +212,10 @@ async function refreshCardQuotes(){
  if(destroyed||isRuntimeHidden()||quoteBusy||typeof window.updateQuotes!=="function")return;
  quoteBusy=true;const abort=new AbortController();quoteAbort=abort;
  try{
-  let rows=null,lastError=null;
-  for(let attempt=0;attempt<3;attempt++){
-   try{const response=await fetch("https://api.gateio.ws/api/v4/futures/usdt/tickers",{cache:"no-store",headers:{Accept:"application/json"},signal:abort.signal});if(!response.ok)throw new Error("Gate futures tickers HTTP "+response.status);const body=await response.json();if(!Array.isArray(body))throw new Error("Gate futures tickers response invalid");rows=body;break;}
-   catch(error){lastError=error;if(abort.signal.aborted||destroyed||isRuntimeHidden()||attempt===2)throw error;await new Promise(resolve=>setTimeout(resolve,700*Math.pow(2,attempt)));}
-  }
-  if(!rows)throw lastError||new Error("Gate futures tickers unavailable");
-  if(destroyed||isRuntimeHidden())return;
-  const byContract=new Map(rows.map(row=>[String(row.contract||""),row])),updates=[];
-  for(const item of INSTRUMENTS){
-   const row=byContract.get(GATE_CONTRACTS[item.symbol]);if(!row)continue;
-   const last=Number(row.last);if(!Number.isFinite(last)||last<=0)continue;
-   const change=Number(row.change_price);let open=Number.isFinite(change)?last-change:NaN;
-   if(!(open>0)){const pct=Number(row.change_percentage);if(Number.isFinite(pct)&&pct>-100)open=last/(1+pct/100);}
-   if(open>0&&Number.isFinite(open))updates.push([item.index,last,open]);
-  }
+  const updates=await data.fetchCardQuotes(GATE_INSTRUMENTS,{signal:abort.signal,shouldContinue:()=>!destroyed&&!isRuntimeHidden()});
   if(!destroyed&&!isRuntimeHidden())window.updateQuotes(updates);
- }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V10 Gate card quotes]",error);}
- finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
+ }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V10 Gate card quotes]",error)}
+ finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false}
 }
 function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run("open")}
 function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();},300000);}

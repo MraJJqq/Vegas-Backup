@@ -35,3 +35,8 @@ test("Gate REST adapter shares the request scheduler and rejects foreign endpoin
  assert.equal(calls.length,1);assert.equal(calls[0].options.priority,"history");
  await assert.rejects(()=>adapter.request("https://example.com/candles"),/rejected/);
 });
+
+test("card tickers use the same Gate REST adapter and source normalization",async()=>{
+ const gate=createGateSourceAdapter(),rest=createGateRestAdapter({requestJSON:async()=>({rows:[{contract:"BTC_USDT",last:"110",change_price:"10"}],requestedAt:1})});
+ const rows=await rest.requestTickers();assert.deepEqual(gate.normalizeTickers(rows,[{index:0,symbol:"BTC",gateContract:"BTC_USDT"}]),[[0,110,100]]);
+});
