@@ -1,7 +1,7 @@
 name: V10 CI
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/unified-data-pipeline-20261223]
   pull_request:
     branches: [main]
   workflow_dispatch:

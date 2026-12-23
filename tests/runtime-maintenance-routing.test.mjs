@@ -11,13 +11,13 @@ test("page resume restores live updates and runs the lifecycle backfill once wit
   assert.ok(resume, "runtime resume handler must remain explicit");
   assert.ok(resume.indexOf("maintenance.resume()") < resume.indexOf("subscriptionManager?.resume()"));
   assert.doesNotMatch(runtime, /suppressResumeResync|websocket-reconnect/);
-  assert.match(runtime, /onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/,
+  assert.match(runtime, /onResync:\(\)=>\{void data\.resyncLatest\(\)\}/,
     "WebSocket reconnect must run latest-only calibration, not another historical backfill path");
   assert.match(controller, /async function resyncLatest\(\)/);
 });
 
 test("EMA cache failures do not trigger K-line history scans", () => {
-  const routing = runtime.match(/onState:s=>\{if\(s\.status==="request-failed"[\s\S]*?\}\}\);/)?.[0] || "";
+  const routing = runtime.match(/onState:s=>\{\(data\?\.publishState\|\|seriesState\.apply\)\(s\);if\(s\.status==="request-failed"[\s\S]*?\}\}\);/)?.[0] || "";
   assert.ok(routing, "controller state routing must remain explicit");
   assert.doesNotMatch(routing, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
   assert.match(routing, /s\.status==="cache-integrity-mismatch"/);

@@ -2,6 +2,8 @@ import { isValidHistoryBoundaryProof } from "./history-boundary-proof.js?v=v10-h
 import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v10-local-kline-20261202-3";
 import { withKlineSeriesLock } from "./series-coordinator.js";
 import { requestGateJSON } from "./gate-request-scheduler.js?v=v10-kline-coordination-20261206-8";
+import { createGateRestAdapter } from "../modules/data/gate-rest-adapter.js?v=unified-data-20261223-2";
+const gateRestAdapter=createGateRestAdapter({requestJSON:requestGateJSON});
 const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=6;
 function emaRecordSignature(record){
  let a=2166136261,b=2246822519;
@@ -809,7 +811,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!canWork())throw new Error("History request paused");
   const controller=new AbortController();requestControllers.add(controller);
   try{
-   const {rows:body,requestedAt}=await requestGateJSON(url,{signal:controller.signal,priority,seriesKey,timeoutMs:requestTimeoutMs,shouldContinue:canWork});
+   const {rows:body,requestedAt}=await gateRestAdapter.request(url,{signal:controller.signal,priority,seriesKey,timeoutMs:requestTimeoutMs,shouldContinue:canWork});
    const rows=normalize(body,tf).map(row=>({...row,_restRequestedAt:requestedAt}));
    if(body.length&&!rows.length)throw new Error("Gate returned no valid candlesticks");
    return rows;
@@ -1130,5 +1132,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,ingestRealtime,reconcileBackfillUpdate,resyncLatest,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
+ const cache=Object.freeze({readSeries:read,writeSeries:(key,rows,options={})=>write(key,rows,options.complete===true,options.status||"unified-cache-write",options.error??null),flushPending:flushPendingWrites});
+ return Object.freeze({select,ingestRealtime,reconcileBackfillUpdate,resyncLatest,resume,suspend,destroy,exportDiagnostics,cache,rest:gateRestAdapter,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
 }

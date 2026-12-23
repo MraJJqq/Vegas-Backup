@@ -260,7 +260,7 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
   assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
   assert.match(runtime, /if\(symbolChanged\)sendLogoSymbol\(next\.symbolIndex\)/);
-  assert.match(runtime, /const selectionReady=[\s\S]*?controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
+  assert.match(runtime, /const selectionReady=[\s\S]*?data\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
   assert.match(runtime, /Promise\.resolve\(selectionReady\)[\s\S]*?app\.classList\.remove\("is-symbol-transitioning"\)/);
   assert.match(runtime, /selectionApplied!==true\|\|selected\.symbol!==item\.symbol\|\|selected\.contract!==GATE_CONTRACTS\[item\.symbol\]\|\|selected\.timeframe!==timeframe/,
     "the incoming viewport must not fade in until the selected symbol, contract and timeframe match");
@@ -284,7 +284,7 @@ test("WebSocket reconnect restores subscriptions without triggering historical b
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
   assert.match(manager,/if\(reconnected\)\{try\{onResync\(\{reconnected:true,subscriptions:plan\.length\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/, "reconnect must trigger latest-only calibration");
+  assert.match(runtime,/onResync:\(\)=>\{void data\.resyncLatest\(\)\}/, "reconnect must trigger latest-only calibration");
   assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
@@ -304,11 +304,13 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/resyncPromise=run\.finally\(\(\)=>\{resyncPromise=null\}\)/);
 });
 
-test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
+test("Gate quotes retain bounded foreground refresh and use the shared data adapter", async () => {
   const runtime = await source("modules/v10-runtime.js");
+  const adapter = await source("modules/data/gate-rest-adapter.js");
   assert.match(runtime, /300000/);
-  assert.match(runtime, /api\.gateio\.ws\/api\/v4\/futures\/usdt\/tickers/);
-  assert.match(runtime, /attempt<3/);
+  assert.match(runtime, /data\.fetchCardQuotes\(GATE_INSTRUMENTS/);
+  assert.match(adapter, /api\.gateio\.ws\/api\/v4\/futures\/usdt\/tickers/);
+  assert.match(adapter, /attempt<3/);
   assert.match(runtime, /new AbortController\(\)/);
 });
 
@@ -416,7 +418,7 @@ test("V10 startup starts subscriptions and backfill without an all-series latest
   assert.match(startup, /runKlineMaintenance\(\)/);
   assert.doesNotMatch(startup, /controller\.refreshAll|createLocalInventory/, "startup must not launch a separate latest-data patrol");
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
-  assert.match(rotation, /controller\.select\(/);
+  assert.match(rotation, /data\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
   const suspend = runtime.slice(runtime.indexOf("function suspendRuntime("), runtime.indexOf("function resumeRuntime("));
   assert.match(suspend, /maintenance\.suspend\(\)/);
@@ -496,7 +498,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v10-runtime.js");
   const backfill = await source("kline/backfill/v10-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v10-runtime\.js\?v=v10-20261221-02/);
+  assert.match(html, /modules\/v10-runtime\.js\?v=unified-data-20261223-2/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
@@ -578,8 +580,8 @@ test("both K-line engines share one prioritized Gate request scheduler", async (
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v10-backfill-system.js");
   const scheduler = await source("kline/gate-request-scheduler.js");
-  assert.match(controller, /requestGateJSON\(url/);
-  assert.match(backfill, /requestGateJSON\(url/);
+  assert.match(controller, /gateRestAdapter\.request\(url/);
+  assert.match(backfill, /gateRestAdapter\.request\(url/);
   assert.match(scheduler, /activeHistory < concurrency - 1/);
   assert.match(scheduler, /inFlightRequests/);
   assert.match(scheduler, /vegas-v9-gate-rest-slot-/);
