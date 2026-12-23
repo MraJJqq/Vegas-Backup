@@ -22,7 +22,7 @@ test("cache interface validates keys and delegates to the durable driver",async(
 });
 test("unified interface routes realtime and backfill handoff through one controller boundary",async()=>{
  const calls=[],store=createSeriesStateStore(),cache=createIndexedDbCacheInterface({readSeries:async()=>({candles:[]}),writeSeries:async()=>true,flushPending:async()=>true}),controller={state:{},select:async()=>true,ingestRealtime:async(...args)=>(calls.push(["ws",...args]),true),reconcileBackfillUpdate:async(...args)=>(calls.push(["history",...args]),{emaUpdated:true}),resyncLatest:async()=>(calls.push(["resync"]),true)};
- const data=createUnifiedDataInterface({controller,cache,stateStore:store,sourceAdapter:createGateSourceAdapter()});
+ const data=createUnifiedDataInterface({controller,cache,stateStore:store,sourceAdapter:createGateSourceAdapter(),restAdapter:{requestTickers:async()=>[]}});
  await data.ingestRealtime("BTC_USDT","1H",[{t:3600,o:1,h:3,l:1,c:2,v:4}]);await data.reconcileBackfillUpdate("BTC_USDT","1H");await data.resyncLatest();
  assert.deepEqual(calls.map(x=>x[0]),["ws","history","resync"]);assert.equal(store.get("BTC_USDT","1H").status,"unified-history-reconciled");
 });
@@ -33,7 +33,7 @@ test("Gate REST adapter shares the request scheduler and rejects foreign endpoin
  const calls=[],adapter=createGateRestAdapter({requestJSON:async(url,options)=>(calls.push({url,options}),{rows:[],requestedAt:1})});
  await adapter.request("https://api.gateio.ws/api/v4/futures/usdt/candlesticks",{priority:"history"});
  assert.equal(calls.length,1);assert.equal(calls[0].options.priority,"history");
- assert.throws(()=>adapter.request("https://example.com/candles"),/rejected/);
+ await assert.rejects(()=>adapter.request("https://example.com/candles"),/rejected/);
 });
 
 test("card tickers use the same Gate REST adapter and source normalization",async()=>{

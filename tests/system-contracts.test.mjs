@@ -304,11 +304,13 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/resyncPromise=run\.finally\(\(\)=>\{resyncPromise=null\}\)/);
 });
 
-test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
+test("Gate quotes retain bounded foreground refresh and use the shared data adapter", async () => {
   const runtime = await source("modules/v10-runtime.js");
+  const adapter = await source("modules/data/gate-rest-adapter.js");
   assert.match(runtime, /300000/);
-  assert.match(runtime, /api\.gateio\.ws\/api\/v4\/futures\/usdt\/tickers/);
-  assert.match(runtime, /attempt<3/);
+  assert.match(runtime, /data\.fetchCardQuotes\(GATE_INSTRUMENTS/);
+  assert.match(adapter, /api\.gateio\.ws\/api\/v4\/futures\/usdt\/tickers/);
+  assert.match(adapter, /attempt<3/);
   assert.match(runtime, /new AbortController\(\)/);
 });
 
