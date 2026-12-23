@@ -8,7 +8,7 @@ var CURVE=.28;
 var FRICTION=1.8;
 var FLING_MAX=5;
 var SLOP=4;
-var CRUISE_MS=0;   // 巡航时最小帧间隔（0=不限帧）
+var CRUISE_MS=1000/30; // 巡航时约 30fps；拖动和惯性阶段仍按屏幕刷新率运行
 var FLUSH_MS=250;   // 行情文字最多每 250ms 写一次 DOM
 /* ================================= */
 
