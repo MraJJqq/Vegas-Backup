@@ -1123,7 +1123,7 @@ test("websocket reconnect calibrates latest data and routes detected gaps to tar
   assert.match(controller, /interval=\"\+interval\+\"&limit=3/);
   assert.match(controller, /\["8H","8h"\]/);
   assert.match(controller, /resyncLatest,resume,suspend/);
-  assert.match(runtime, /onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/);
+  assert.match(runtime, /onResync:\(\)=>\{void data\.resyncLatest\(\)\}/);
   assert.match(subscriptions, /if\(reconnected\)\{try\{onResync\(/);
   const reconnect=controller.slice(controller.indexOf("async function resyncLatest"), controller.indexOf("async function ingestRealtime"));
   assert.doesNotMatch(reconnect,/reconcileBackfillUpdate|requestRepair|fetchRange|backfill\./,
