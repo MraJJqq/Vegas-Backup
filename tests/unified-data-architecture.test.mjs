@@ -33,7 +33,7 @@ test("Gate REST adapter shares the request scheduler and rejects foreign endpoin
  const calls=[],adapter=createGateRestAdapter({requestJSON:async(url,options)=>(calls.push({url,options}),{rows:[],requestedAt:1})});
  await adapter.request("https://api.gateio.ws/api/v4/futures/usdt/candlesticks",{priority:"history"});
  assert.equal(calls.length,1);assert.equal(calls[0].options.priority,"history");
- await assert.rejects(()=>adapter.request("https://example.com/candles"),/rejected/);
+ assert.throws(()=>adapter.request("https://example.com/candles"),/rejected/);
 });
 
 test("card tickers use the same Gate REST adapter and source normalization",async()=>{

@@ -496,7 +496,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v10-runtime.js");
   const backfill = await source("kline/backfill/v10-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v10-runtime\.js\?v=v10-20261221-02/);
+  assert.match(html, /modules\/v10-runtime\.js\?v=unified-data-20261223-1/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
