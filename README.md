@@ -1,4 +1,7 @@
-# VEGAS V10
+# Vegas-Backup
+
+本仓库以稳定基线为核心，优先保证可维护、可验证和可恢复。仓库分支、版本标签、变更验证与安全维护规则见 [MAINTENANCE.md](./MAINTENANCE.md)。
+
 
 独立重建的Vegas行情网页。源码与素材基线来自 [MraJJqq/Media](https://github.com/MraJJqq/Media)。
 
