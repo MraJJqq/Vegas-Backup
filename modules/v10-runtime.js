@@ -11,7 +11,7 @@ import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v10-local-
 import { createGateSourceAdapter } from "./data/gate-source-adapter.js?v=unified-data-20261223-1";
 import { createSeriesStateStore } from "./data/series-state-store.js?v=unified-data-20261223-1";
 import { createIndexedDbCacheInterface } from "./data/indexeddb-cache-interface.js?v=unified-data-20261223-1";
-import { createUnifiedDataInterface } from "./data/unified-data-interface.js?v=unified-data-20261223-1";
+import { createUnifiedDataInterface } from "./data/unified-data-interface.js?v=unified-data-20261223-2";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -86,12 +86,13 @@ lifecycle.listen(document,"keydown",event=>{
 },{capture:true,passive:false});
 let backfill=null,maintenance=null,subscriptionManager=null;
 const seriesState=createSeriesStateStore();
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{seriesState.apply(s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
+let data=null;
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{(data?.publishState||seriesState.apply)(s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V10 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="websocket-resync-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestRepair("integrity-mismatch",s.key));}});
 const cache=createIndexedDbCacheInterface(controller.cache);
-const data=createUnifiedDataInterface({controller,cache,stateStore:seriesState,sourceAdapter:createGateSourceAdapter(),restAdapter:controller.rest});
-backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onState:s=>{seriesState.apply(s);if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
+data=createUnifiedDataInterface({controller,cache,stateStore:seriesState,sourceAdapter:createGateSourceAdapter(),restAdapter:controller.rest});
+backfill=createV10BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>data.reconcileBackfillUpdate(contract,timeframe),onState:s=>{(data?.publishState||seriesState.apply)(s);if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V10 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V10 backfill]",s)}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
-subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>data.ingestRealtime(contract,timeframe,rows),onResync:()=>{void data.resyncLatest()},onState:s=>{seriesState.apply(s);if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
+subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>data.ingestRealtime(contract,timeframe,rows),onResync:()=>{void data.resyncLatest()},onState:s=>{(data?.publishState||seriesState.apply)(s);if(s.status!=="websocket-update")console.info("[VEGAS V10 subscription]",s)}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V10 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V10 runtime error]",event.message,event.filename,event.lineno));
 function selectSymbol(symbol){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V10] Unknown symbol:",symbol);return Promise.resolve(false);}drawingTools.setSymbol(symbol);return data.select(symbol,contract,timeframe);}
