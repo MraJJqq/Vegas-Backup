@@ -1,4 +1,4 @@
-name: V10 CI
+name: Vegas-Backup CI
 on:
   push:
     branches: [main]
