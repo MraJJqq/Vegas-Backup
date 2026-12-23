@@ -17,7 +17,7 @@ test("page resume restores live updates and runs the lifecycle backfill once wit
 });
 
 test("EMA cache failures do not trigger K-line history scans", () => {
-  const routing = runtime.match(/onState:s=>\{seriesState\.apply\(s\);if\(s\.status==="request-failed"[\s\S]*?\}\}\);/)?.[0] || "";
+  const routing = runtime.match(/onState:s=>\{\(data\?\.publishState\|\|seriesState\.apply\)\(s\);if\(s\.status==="request-failed"[\s\S]*?\}\}\);/)?.[0] || "";
   assert.ok(routing, "controller state routing must remain explicit");
   assert.doesNotMatch(routing, /s\.status==="ema-cache-write-failed"\)\s*&&!destroyed/);
   assert.match(routing, /s\.status==="cache-integrity-mismatch"/);

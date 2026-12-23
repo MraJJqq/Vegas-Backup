@@ -40,3 +40,16 @@ test("card tickers use the same Gate REST adapter and source normalization",asyn
  const gate=createGateSourceAdapter(),rest=createGateRestAdapter({requestJSON:async()=>({rows:[{contract:"BTC_USDT",last:"110",change_price:"10"}],requestedAt:1})});
  const rows=await rest.requestTickers();assert.deepEqual(gate.normalizeTickers(rows,[{index:0,symbol:"BTC",gateContract:"BTC_USDT"}]),[[0,110,100]]);
 });
+
+
+test("unified interface exposes cache writes and a single state subscription facade",async()=>{
+ const store=createSeriesStateStore(),cache=createIndexedDbCacheInterface({readSeries:async()=>({candles:[]}),writeSeries:async(key,rows,options)=>({key,count:rows.length,options}),flushPending:async()=>true});
+ const controller={state:{},select:async()=>true,ingestRealtime:async()=>true,reconcileBackfillUpdate:async()=>({emaUpdated:true}),resyncLatest:async()=>true};
+ const data=createUnifiedDataInterface({controller,cache,stateStore:store,sourceAdapter:createGateSourceAdapter(),restAdapter:{requestTickers:async()=>[]}});
+ const events=[];const unsubscribe=data.subscribeSeries(event=>events.push(event.status));
+ await data.writeCachedSeries("BTC_USDT","1H",[{t:3600}],{status:"test"});
+ data.publishState({contract:"BTC_USDT",timeframe:"1H",status:"test-state"});
+ assert.equal((await data.readCachedSeries("BTC_USDT","1H")).candles.length,0);
+ assert.equal(data.getSeriesState("BTC_USDT","1H").status,"test-state");
+ assert.deepEqual(events,["test-state"]);unsubscribe();
+});
